@@ -33,9 +33,16 @@ function Invoke-RailOsBuild([string] $Arch) {
     $rsvars = Join-Path $BdsRoot 'bin\rsvars.bat'
     if (-not (Test-Path -LiteralPath $rsvars)) { throw "rsvars.bat not found: $rsvars" }
     $project = Join-Path $RepoRoot 'railway.cbproj'
-    $command = "call `"$rsvars`" && MSBuild `"$project`" /t:Build /p:Config=$Configuration /p:Platform=$Arch /v:minimal"
+    # Do not name this variable $command: Invoke-Checked has a scriptblock
+    # parameter with that name and PowerShell's dynamic scoping would shadow
+    # the command line inside the nested scriptblock.
+    $buildCommand = "call `"$rsvars`" && MSBuild `"$project`" /t:Build /p:Config=$Configuration /p:Platform=$Arch /v:minimal"
     Push-Location $RepoRoot
-    try { Invoke-Checked "C++Builder $Arch $Configuration build" { cmd.exe /d /s /c $command } }
+    # PowerShell 7's native-argument passing can reinterpret a quoted command
+    # string when cmd.exe is resolved by name.  Invoke the operating system's
+    # configured command processor explicitly so paths containing parentheses
+    # (the normal BDS installation path) reach CALL/MSBuild unchanged.
+    try { Invoke-Checked "C++Builder $Arch $Configuration build" { & $env:ComSpec /d /s /c $buildCommand } }
     finally { Pop-Location }
     $built = Join-Path $RepoRoot 'railway.exe'
     if (-not (Test-Path -LiteralPath $built -PathType Leaf)) { throw "Build did not produce $built" }

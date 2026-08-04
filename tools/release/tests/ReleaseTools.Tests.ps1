@@ -307,6 +307,11 @@ try {
     foreach ($contract in @('Test-AuthorizedMapTestPackage.ps1', 'converter-test-maps', 'RequireAuthorizedTestMaps')) {
         if (-not $assetManifestSource.Contains($contract)) { throw "Authorized test-map release contract is missing: $contract" }
     }
+    $applicationReleaseSource = Get-Content -LiteralPath (Join-Path $releaseRoot 'New-ChineseRailOSRelease.ps1') -Raw
+    if (-not $applicationReleaseSource.Contains('& $env:ComSpec /d /s /c $buildCommand') -or
+        $applicationReleaseSource.Contains('/d /s /c $command')) {
+        throw 'C++Builder release build must avoid the Invoke-Checked Command parameter shadowing the command line.'
+    }
 
     if (-not [string]::IsNullOrWhiteSpace($env:CHINESERAILOS_AUTHORIZED_TEST_MAP_ZIP)) {
         $authorizedSource = (Resolve-Path -LiteralPath $env:CHINESERAILOS_AUTHORIZED_TEST_MAP_ZIP).Path
