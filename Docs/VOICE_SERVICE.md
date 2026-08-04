@@ -55,7 +55,29 @@
 - `SetEventVolume`。
 
 `Statistics()` 可检查接受、播报、节流、丢弃、淘汰和输出失败计数。
-`LastStatus()` 返回 SAPI 初始化或回退说明，供以后接入状态栏或日志。
+`LastStatus()` 返回稳定的 `voice.status.*` 资源键；界面和诊断信息必须通过当前语言资源解析，
+避免英文模式出现硬编码中文。SAPI 初始化、回退和后台故障均有对应的中英文资源。
+
+主界面的“语音播报 → 语音设置…”打开 `VoiceSettingsUnit` 构造的模态 VCL
+对话框。它提供总开关、系统 voice/自动选择、1–7 语速、0–100 音量、运营事件、
+安全事件、试听、后端状态和复制诊断。所有标题和控件文字来自 locale 资源；确认后
+沿用 `Config.txt` 中现有的 `Voice*` 项持久化，取消时恢复试听临时改变的 voice、
+语速和音量。复制的诊断仅含应用版本、界面语言、窗口可见状态、总开关和后端状态，
+不含线路/时刻表正文、个人路径、用户名或播报事件内容。
+
+## 离线音频包授权清单
+
+发布独立 WAV/MP3/OGG/FLAC 包前，必须提供符合
+`tools/VoicePack/voice-pack.schema.json` 的 `manifest.json`。每个片段声明稳定语音键、
+相对路径和 SHA-256；清单同时声明作者、来源、版本、语言及许可证。验证器拒绝路径
+穿越、重复键/文件、哈希漂移、缺失文件和未在清单中声明的音频：
+
+```powershell
+pwsh -NoProfile -File tools/VoicePack/Test-VoicePack.ps1 -Manifest <pack>\manifest.json
+pwsh -NoProfile -File tests/VoicePack.Tests.ps1
+```
+
+清单通过只证明结构和完整性，不替代维护者对许可证兼容性和实际再分发授权的审核。
 
 ## 中文语音降级
 
@@ -93,6 +115,10 @@ cl /std:c++17 /EHsc /I. tests\VoiceEventTests.cpp VoiceEvent.cpp /Fe:VoiceEventT
 在 C++Builder 中应另外用 fake `IVoiceOutput` 做服务级测试，覆盖：容量 1 时高优先级
 淘汰、重复节流、总开关清队列、逐事件禁用、音量合成和 250 ms 关闭上限。语音、
 本地化文件已经加入 `railway.cbproj`，并已用 C++Builder 12.1 Clang Win32 编译器编译。
+
+当前仓库还提供 `tests/VoiceServiceContract.Tests.ps1`，静态核对事件、队列、SAPI/WAV
+回退、有限关闭、主菜单和语音设置接入契约。2026-08-04 已用 C++Builder 12.1
+分别完整编译 Win32、Win64，均为 0 warning / 0 error。
 
 ## M2 集成验收
 

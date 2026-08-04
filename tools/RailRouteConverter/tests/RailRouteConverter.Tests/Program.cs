@@ -15,15 +15,26 @@ var tests = new (string Name, Action Run)[]
     ("RailOS dev validator cross-checks inactive platforms", DevValidatorPlatformCrossCheck),
     ("explicit-profile RailOS timetable draft", TimetableDraft),
     ("local-use-only provenance report", ProvenanceReport),
-    ("redistribution requires evidence", RedistributionRequiresEvidence)
+    ("redistribution requires evidence", RedistributionRequiresEvidence),
+    ("conversion project round trip and application", ConversionProjectRoundTrip),
+    ("conversion project path traversal rejected", ProjectPathTraversalRejected),
+    ("conversion project symlink traversal rejected", ProjectSymlinkTraversalRejected),
+    ("conversion project input hash mismatch rejected", ProjectHashMismatchRejected),
+    ("conversion project strict schema and size limit", ProjectStrictSchemaAndSizeLimit),
+    ("deterministic report and topology preview", DeterministicArtifacts),
+    ("HTML and SVG output encode hostile text", ArtifactXssSafety),
+    ("report baseline produces diagnostic delta", ReportBaselineDifference),
+    ("project artifacts refuse overwrite and preview is bounded", ArtifactSafetyLimits)
 };
 var failures = 0;
+var skipped = 0;
 foreach (var test in tests)
 {
     try { test.Run(); Console.WriteLine($"PASS {test.Name}"); }
+    catch (SkipTestException ex) { skipped++; Console.WriteLine($"SKIP {test.Name}: {ex.Message}"); }
     catch (Exception ex) { failures++; Console.Error.WriteLine($"FAIL {test.Name}: {ex}"); }
 }
-Console.WriteLine($"{tests.Length - failures}/{tests.Length} tests passed.");
+Console.WriteLine($"{tests.Length - failures - skipped}/{tests.Length} tests passed; {skipped} skipped.");
 return failures == 0 ? 0 : 1;
 
 static string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "fixtures", name);
@@ -215,6 +226,8 @@ static void ProvenanceReport()
         var text = File.ReadAllText(report);
         True(text.Contains("local-use-only", StringComparison.Ordinal), "Missing local-use-only classification.");
         True(text.Contains(document.Source.Sha256, StringComparison.Ordinal), "Missing source hash.");
+        True(!text.Contains("\"topology\"", StringComparison.OrdinalIgnoreCase), "Report embeds the complete topology instead of bounded review data.");
+        True(!text.Contains("+++stations", StringComparison.Ordinal), "Report embeds source map text.");
     });
 }
 
@@ -231,6 +244,191 @@ static void RedistributionRequiresEvidence()
         AuthorizationEvidence = "Synthetic fixture declaration"
     });
     Equal(LicenseStatus.AuthorizedForRedistribution, result.Source.LicenseStatus);
+}
+
+static void ConversionProjectRoundTrip() => WithTemporaryDirectory(directory =>
+{
+    var input = Path.Combine(directory, "level.txt");
+    File.Copy(Fixture("legacy-level.txt"), input);
+    File.WriteAllText(Path.Combine(directory, "profiles.json"), "{\"profiles\":{}}");
+    var source = new MapInputReader().Read(input);
+    var first = source.Topology.Nodes.OrderBy(n => n.Id, StringComparer.Ordinal).First(n => !string.IsNullOrWhiteSpace(n.Name));
+    var projectPath = Path.Combine(directory, "conversion-project.json");
+    var project = ConversionProjectFile.Create(input, projectPath, new()
+    {
+        Scale = 2,
+        OffsetX = 3,
+        OffsetY = -4,
+        RotationDegrees = 90,
+        Padding = 10
+    }, "profiles.json") with
+    {
+        NameOverrides = new Dictionary<string, string> { [first.Id] = "新站名" },
+        PlatformOverrides = new Dictionary<string, string> { [first.Id] = "9" },
+        Ignore = new() { DiagnosticCodes = ["NOT_PRESENT"] }
+    };
+    ConversionProjectFile.WriteNew(project, projectPath);
+    var loaded = ConversionProjectFile.Load(projectPath);
+    Equal("level.txt", loaded.Project.Input.Path);
+    Equal(Path.Combine(directory, "profiles.json"), loaded.PerformanceProfilesPath);
+    Equal(90, loaded.Project.Grid.RotationDegrees);
+    var applied = ConversionProjectApplier.Apply(source, loaded.Project);
+    var changed = applied.Document.Topology.Nodes.Single(n => n.Id == first.Id);
+    Equal("新站名", changed.Name);
+    Equal("9", changed.Platform);
+    True(changed.Position.X >= 10 && changed.Position.Y >= 10, "Padding did not bound transformed coordinates.");
+    True(applied.Document.Topology.Services.SelectMany(service => service.Stops)
+        .Any(stop => stop.Location == "新站名" && stop.Platform == "9"), "Unambiguous station override did not update a timetable stop.");
+
+    var nestedProjectDirectory = Path.Combine(directory, "nested-project");
+    Directory.CreateDirectory(nestedProjectDirectory);
+    var absoluteProjectPath = Path.Combine(nestedProjectDirectory, "conversion-project.json");
+    var absoluteProject = ConversionProjectFile.Create(input, absoluteProjectPath);
+    True(Path.IsPathFullyQualified(absoluteProject.Input.Path), "Input outside the project directory was not stored as an absolute reference.");
+    ConversionProjectFile.WriteNew(absoluteProject, absoluteProjectPath);
+    Equal(Path.GetFullPath(input), ConversionProjectFile.Load(absoluteProjectPath).InputPath);
+});
+
+static void ProjectPathTraversalRejected() => WithTemporaryDirectory(directory =>
+{
+    var projectDirectory = Path.Combine(directory, "project");
+    Directory.CreateDirectory(projectDirectory);
+    var projectPath = Path.Combine(projectDirectory, "conversion-project.json");
+    var project = new ConversionProject
+    {
+        Input = new() { Path = "../outside/level.txt", Sha256 = new string('0', 64) }
+    };
+    ConversionProjectFile.WriteNew(project, projectPath);
+    Throws<InvalidDataException>(() => ConversionProjectFile.Load(projectPath));
+    Throws<InvalidDataException>(() => ConversionProjectFile.ResolveOutput(projectDirectory, "../escaped.dev", "output"));
+});
+
+static void ProjectSymlinkTraversalRejected() => WithTemporaryDirectory(directory =>
+{
+    var projectDirectory = Path.Combine(directory, "project");
+    var outside = Path.Combine(directory, "outside");
+    Directory.CreateDirectory(projectDirectory);
+    Directory.CreateDirectory(outside);
+    var link = Path.Combine(projectDirectory, "linked");
+    if (!TryCreateDirectoryLink(link, outside))
+        throw new SkipTestException("platform did not permit creating a test symbolic link or junction");
+    try
+    {
+        Throws<InvalidDataException>(() => ConversionProjectFile.ResolveOutput(projectDirectory, "linked/escaped.dev", "output"));
+    }
+    finally
+    {
+        if (Directory.Exists(link)) Directory.Delete(link);
+    }
+});
+
+static void ProjectHashMismatchRejected() => WithTemporaryDirectory(directory =>
+{
+    var input = Path.Combine(directory, "level.txt");
+    File.Copy(Fixture("legacy-level.txt"), input);
+    var projectPath = Path.Combine(directory, "conversion-project.json");
+    ConversionProjectFile.WriteNew(ConversionProjectFile.Create(input, projectPath), projectPath);
+    File.AppendAllText(input, "\nchanged");
+    Throws<InvalidDataException>(() => ConversionProjectFile.Load(projectPath));
+});
+
+static void ProjectStrictSchemaAndSizeLimit() => WithTemporaryDirectory(directory =>
+{
+    var input = Path.Combine(directory, "level.txt");
+    File.Copy(Fixture("legacy-level.txt"), input);
+    var projectPath = Path.Combine(directory, "conversion-project.json");
+    ConversionProjectFile.WriteNew(ConversionProjectFile.Create(input, projectPath), projectPath);
+    var json = File.ReadAllText(projectPath);
+    File.WriteAllText(projectPath, "{\"unexpected\":true," + json[1..]);
+    Throws<InvalidDataException>(() => ConversionProjectFile.Load(projectPath));
+    var oversized = Path.Combine(directory, "oversized.json");
+    File.WriteAllText(oversized, new string(' ', 1024 * 1024 + 1));
+    Throws<InvalidDataException>(() => ConversionProjectFile.Load(oversized));
+});
+
+static void DeterministicArtifacts()
+{
+    var document = new MapInputReader().Read(Fixture("legacy-level.txt"));
+    WithTemporaryDirectory(directory =>
+    {
+        var a = Path.Combine(directory, "a");
+        var b = Path.Combine(directory, "b");
+        Directory.CreateDirectory(a); Directory.CreateDirectory(b);
+        ConversionReportWriter.WriteArtifacts(document, Path.Combine(a, "report.json"), Path.Combine(a, "report.html"));
+        ConversionReportWriter.WriteArtifacts(document, Path.Combine(b, "report.json"), Path.Combine(b, "report.html"));
+        TopologyPreviewWriter.Write(document, Path.Combine(a, "preview.json"), Path.Combine(a, "preview.svg"));
+        TopologyPreviewWriter.Write(document, Path.Combine(b, "preview.json"), Path.Combine(b, "preview.svg"));
+        foreach (var file in new[] { "report.json", "report.html", "preview.json", "preview.svg" })
+            True(File.ReadAllBytes(Path.Combine(a, file)).SequenceEqual(File.ReadAllBytes(Path.Combine(b, file))), $"{file} is not deterministic.");
+    });
+}
+
+static void ArtifactXssSafety()
+{
+    var source = new MapInputReader().Read(Fixture("legacy-level.txt"));
+    var malicious = "<script>alert(&quot;x&quot;)</script><img src=x onerror=alert(1)>";
+    var first = source.Topology.Nodes[0] with { Name = malicious, Platform = "<&\"'" };
+    var document = source with
+    {
+        Source = source.Source with { MapName = malicious },
+        Topology = source.Topology with { Nodes = [first, .. source.Topology.Nodes.Skip(1)] },
+        Diagnostics = [.. source.Diagnostics, new(DiagnosticSeverity.Warning, "XSS_TEST", malicious, malicious, malicious)]
+    };
+    WithTemporaryDirectory(directory =>
+    {
+        var json = Path.Combine(directory, "report.json");
+        var html = Path.Combine(directory, "report.html");
+        var previewJson = Path.Combine(directory, "preview.json");
+        var svg = Path.Combine(directory, "preview.svg");
+        ConversionReportWriter.WriteArtifacts(document, json, html);
+        TopologyPreviewWriter.Write(document, previewJson, svg);
+        var htmlText = File.ReadAllText(html);
+        var svgText = File.ReadAllText(svg);
+        True(!htmlText.Contains("<script>", StringComparison.OrdinalIgnoreCase), "Report contains an executable script element.");
+        True(!htmlText.Contains("<img src=x", StringComparison.OrdinalIgnoreCase), "Report contains an injected image element.");
+        True(!svgText.Contains("<script>", StringComparison.OrdinalIgnoreCase), "Preview contains an executable script element.");
+        using var xml = System.Xml.XmlReader.Create(svg, new() { DtdProcessing = System.Xml.DtdProcessing.Prohibit });
+        while (xml.Read()) { }
+        using var parsed = JsonDocument.Parse(File.ReadAllText(previewJson));
+        True(parsed.RootElement.GetProperty("nodes").EnumerateArray().Any(node =>
+            node.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String && name.GetString() == malicious),
+            "Preview JSON did not preserve text as data.");
+    });
+}
+
+static void ReportBaselineDifference()
+{
+    var source = new MapInputReader().Read(Fixture("legacy-level.txt"));
+    WithTemporaryDirectory(directory =>
+    {
+        var baseline = Path.Combine(directory, "baseline.json");
+        ConversionReportWriter.Write(source, baseline);
+        var changed = source with
+        {
+            Diagnostics = [.. source.Diagnostics, new(DiagnosticSeverity.Warning, "NEW_WARNING", "Regression warning")]
+        };
+        var report = ConversionReportWriter.Build(changed, baselineReportPath: baseline);
+        True(report.DifferenceFromBaseline is not null, "Missing baseline difference.");
+        Equal(1, report.DifferenceFromBaseline!.WarningCountChange);
+        True(report.DifferenceFromBaseline.Diagnostics.Any(d => d.Code == "NEW_WARNING" && d.Change == 1), "Missing diagnostic-code delta.");
+    });
+}
+
+static void ArtifactSafetyLimits()
+{
+    var document = new MapInputReader().Read(Fixture("legacy-level.txt"));
+    WithTemporaryDirectory(directory =>
+    {
+        var json = Path.Combine(directory, "preview.json");
+        var svg = Path.Combine(directory, "preview.svg");
+        var preview = TopologyPreviewWriter.Write(document, json, svg, new(MaxNodes: 1, MaxEdges: 1, MaxLabels: 0, MaxSvgWidth: 200, MaxSvgHeight: 200));
+        Equal(1, preview.Nodes.Count);
+        True(preview.NodesTruncated, "Preview did not report node truncation.");
+        Throws<IOException>(() => TopologyPreviewWriter.Write(document, json, Path.Combine(directory, "second.svg")));
+        var report = Path.Combine(directory, "report.json");
+        ConversionReportWriter.Write(document, report);
+        Throws<IOException>(() => ConversionReportWriter.Write(document, report));
+    });
 }
 
 static object? JsonToObject(JsonElement value) => value.ValueKind switch
@@ -261,6 +459,43 @@ static int LastIndexOf(byte[] source, byte[] value)
     return -1;
 }
 
+static bool TryCreateDirectoryLink(string link, string target)
+{
+    try
+    {
+        Directory.CreateSymbolicLink(link, target);
+        return true;
+    }
+    catch (Exception ex) when (ex is UnauthorizedAccessException or PlatformNotSupportedException or IOException)
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+        try
+        {
+            var startInfo = new System.Diagnostics.ProcessStartInfo("cmd.exe")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            startInfo.ArgumentList.Add("/d");
+            startInfo.ArgumentList.Add("/c");
+            startInfo.ArgumentList.Add("mklink");
+            startInfo.ArgumentList.Add("/J");
+            startInfo.ArgumentList.Add(link);
+            startInfo.ArgumentList.Add(target);
+            using var process = System.Diagnostics.Process.Start(startInfo);
+            if (process is null) return false;
+            process.WaitForExit(10_000);
+            return process.ExitCode == 0 && Directory.Exists(link);
+        }
+        catch (Exception processException) when (processException is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
+        {
+            return false;
+        }
+    }
+}
+
 static void True(bool value, string message) { if (!value) throw new InvalidOperationException(message); }
 static void Equal<T>(T expected, T actual) { if (!EqualityComparer<T>.Default.Equals(expected, actual)) throw new InvalidOperationException($"Expected {expected}; got {actual}."); }
 static void Throws<T>(Action action) where T : Exception
@@ -269,3 +504,5 @@ static void Throws<T>(Action action) where T : Exception
     catch (T) { return; }
     throw new InvalidOperationException($"Expected {typeof(T).Name}.");
 }
+
+sealed class SkipTestException(string message) : Exception(message);

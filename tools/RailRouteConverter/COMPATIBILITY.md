@@ -20,3 +20,14 @@ Chinese titles intact. These observations prove bounded parsing, registered
 field mapping, structural serialization and application-level loading; they do
 not prove that every complex geometry is operationally equivalent. Possession
 and local testing do not grant redistribution rights.
+
+## P4 project-workflow rerun
+
+On 2026-08-04 the five inputs above were processed again, in the listed order,
+using a fresh local-only directory for every map and the exact sequence
+`project init`, `project validate`, `project convert`. Every project revalidated
+its recorded input SHA-256 and produced a schema-v2 JSON/HTML report, a
+schema-v1 bounded JSON/SVG topology preview and a structurally valid `.dev`
+without overwriting an existing artifact. Aggregate node/link counts matched
+the table. The project files, reports, previews and converted files remained in
+the system temporary directory and were not added to Git.

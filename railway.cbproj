@@ -183,7 +183,7 @@
         <AppDPIAwarenessMode>PerMonitor</AppDPIAwarenessMode>
         <VerInfo_IncludeVerInfo>true</VerInfo_IncludeVerInfo>
         <VerInfo_Locale>1033</VerInfo_Locale>
-        <Icon_MainIcon>..\..\GitHub Current Version\railway-dot-exe\Railway.ico</Icon_MainIcon>
+        <Icon_MainIcon>Railway.ico</Icon_MainIcon>
         <LinkPackageImports>rtl.bpi;vcl.bpi;vclimg.bpi;IndySystem.bpi;IndyCore.bpi</LinkPackageImports>
         <BT_BuildType>Debug</BT_BuildType>
     </PropertyGroup>
@@ -250,6 +250,10 @@
         <CppCompile Include="VoiceService.cpp">
             <DependentOn>VoiceService.h</DependentOn>
             <BuildOrder>21</BuildOrder>
+        </CppCompile>
+        <CppCompile Include="VoiceSettingsUnit.cpp">
+            <DependentOn>VoiceSettingsUnit.h</DependentOn>
+            <BuildOrder>22</BuildOrder>
         </CppCompile>
         <CppCompile Include="Modding.cpp">
             <DependentOn>Modding.h</DependentOn>

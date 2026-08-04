@@ -1,23 +1,33 @@
-# Local Chinese voice packs
+# Offline voice-pack contract
 
-RailOS Chinese Community Edition can use optional, independently produced WAV
-utterances without bundling third-party speech assets. Put PCM WAV files in:
-
-```text
-VoicePacks\zh-CN\
-```
-
-The file name is a deterministic FNV-1a hash of the exact Chinese message. Use
-the included helper from the repository root:
+An offline pack is a directory containing `manifest.json` and only the declared
+audio clips. The manifest records a stable clip key, relative filename, SHA-256,
+author, source and licence. `voice-pack.schema.json` is the portable JSON Schema;
+`Test-VoicePack.ps1` performs filesystem and integrity checks that JSON Schema
+cannot express.
 
 ```powershell
-pwsh -File tools/VoicePack/Get-VoiceClipName.ps1 -Text '中文语音播报试听。'
+pwsh tools/VoicePack/Test-VoicePack.ps1 -Manifest VoicePacks/zh-CN/manifest.json
 ```
 
-If the matching WAV is absent, cannot be opened, or fails during playback, the
-same message is spoken with the selected offline Windows SAPI voice. Playback
-runs on the bounded voice worker and observes cancellation requests.
+The validator rejects absolute paths, `.`/`..` segments, path escape through a
+resolved link, duplicate keys/files, missing or hash-mismatched files, unsafe
+extensions and undeclared audio. A pack must use audio it is legally permitted
+to redistribute; the main repository intentionally contains no voice assets.
 
-Only use recordings you created or are licensed to redistribute. Do not copy
-audio from commercial builds, sellers, Rail Route, or `railroutehelper` into
-this repository. The repository intentionally contains no voice recordings.
+Minimal shape:
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "example.zh-cn",
+  "locale": "zh-CN",
+  "version": "1.0.0",
+  "author": { "name": "Example", "url": "https://example.invalid/author" },
+  "source": { "name": "Original recordings", "url": "https://example.invalid/source" },
+  "license": { "spdxId": "CC-BY-4.0", "name": "Creative Commons Attribution 4.0", "url": "https://creativecommons.org/licenses/by/4.0/" },
+  "clips": [
+    { "key": "voice.clip.train.entered_area", "file": "entered-area.wav", "sha256": "64-lower-case-hex-characters" }
+  ]
+}
+```

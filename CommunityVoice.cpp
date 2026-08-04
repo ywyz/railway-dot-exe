@@ -143,6 +143,11 @@ bool Preview(const UnicodeString &Text)
     return VoiceService != NULL && VoiceService->Preview(Text);
 }
 
+UnicodeString Status()
+{
+    return VoiceService != NULL ? VoiceService->LastStatus() : UnicodeString();
+}
+
 bool EnumerateVoices(std::vector<TVoiceDescriptor> &Voices,
                      UnicodeString &Warning)
 {

@@ -1119,6 +1119,7 @@ private:
     TMenuItem *VoiceSelectionMenuItem;
     TMenuItem *VoiceRateMenuItem;
     TMenuItem *VoicePreviewMenuItem;
+    TMenuItem *VoiceSettingsMenuItem;
 
     void InitializeLocalization();
     void BuildLanguageMenu();

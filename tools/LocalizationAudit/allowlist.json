@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "rules": [
+    {
+      "filePattern": "^InterfaceUnit\\.cpp$",
+      "sinkPattern": "Filter",
+      "textPattern": "^Windows Bitmap$",
+      "reason": "Stable Windows file-format name; not prose shown by the application itself."
+    },
+    {
+      "filePattern": "\\.dfm$",
+      "sinkPattern": "DFM\\.Caption",
+      "textPattern": "^(mph|km/h|HP|kW)$",
+      "reason": "International engineering unit or abbreviation."
+    }
+  ]
+}

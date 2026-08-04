@@ -10,6 +10,10 @@ $communitySource = Get-Content -Raw -LiteralPath (Join-Path $root 'CommunityVoic
 $trainSource = Get-Content -Raw -LiteralPath (Join-Path $root 'TrainUnit.cpp')
 $interfaceSource = Get-Content -Raw -LiteralPath (Join-Path $root 'InterfaceUnit.cpp')
 
+if ([regex]::IsMatch($serviceSource, '[\p{IsCJKUnifiedIdeographs}]')) {
+    throw 'VoiceService.cpp contains hard-coded Chinese status text; expose a locale resource key instead.'
+}
+
 $requiredEventTokens = @(
     'veTrainApproachingArea', 'veTrainEnteredArea',
     'veTrainApproachingPass', 'veTrainStoppedAtStation',

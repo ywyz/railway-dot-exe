@@ -20,6 +20,7 @@ void SetVoice(const UnicodeString &VoiceTokenId);
 void SetSpeechRate(int SpeechRate);
 void SetAudioPackDirectory(const UnicodeString &AudioPackDirectory);
 bool Preview(const UnicodeString &Text);
+UnicodeString Status();
 bool EnumerateVoices(std::vector<TVoiceDescriptor> &Voices,
                      UnicodeString &Warning);
 }

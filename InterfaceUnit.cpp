@@ -62,6 +62,7 @@
 #include "MultiplayerPeer.h"
 #include "Localization.h"
 #include "CommunityVoice.h"
+#include "VoiceSettingsUnit.h"
 #include <dirent.h>
 #include <Filectrl.hpp> //to check whether directories exist
 
@@ -402,6 +403,7 @@ __fastcall TInterface::TInterface(TComponent* Owner) : TForm(Owner)
     VoiceSelectionMenuItem = NULL;
     VoiceRateMenuItem = NULL;
     VoicePreviewMenuItem = NULL;
+    VoiceSettingsMenuItem = NULL;
     PeerMultiplayerButton = NULL;
     PeerMultiplayerForm = NULL;
     OperateMultiplayerMenuItem = NULL;
@@ -1013,6 +1015,7 @@ void TInterface::BuildVoiceMenu()
     VoiceSelectionMenuItem = new TMenuItem(this);
     VoiceRateMenuItem = new TMenuItem(this);
     VoicePreviewMenuItem = new TMenuItem(this);
+    VoiceSettingsMenuItem = new TMenuItem(this);
 
     VoiceEnabledMenuItem->Caption = L"Enabled";
     VoiceEnabledMenuItem->Tag = 10;
@@ -1085,6 +1088,9 @@ void TInterface::BuildVoiceMenu()
     VoicePreviewMenuItem->Tag = 300;
     VoicePreviewMenuItem->OnClick = VoiceMenuItemClick;
 
+    VoiceSettingsMenuItem->Tag = 301;
+    VoiceSettingsMenuItem->OnClick = VoiceMenuItemClick;
+
     VoiceMenuItem->Add(VoiceEnabledMenuItem);
     VoiceMenuItem->Add(VoiceEnterMenuItem);
     VoiceMenuItem->Add(VoiceSafetyMenuItem);
@@ -1092,6 +1098,7 @@ void TInterface::BuildVoiceMenu()
     VoiceMenuItem->Add(VoiceSelectionMenuItem);
     VoiceMenuItem->Add(VoiceRateMenuItem);
     VoiceMenuItem->Add(VoicePreviewMenuItem);
+    VoiceMenuItem->Add(VoiceSettingsMenuItem);
     ModeMenu->Add(VoiceMenuItem);
 }
 
@@ -1180,6 +1187,7 @@ void TInterface::ApplySelectedLanguage()
     VoiceSelectionMenuItem->Caption = Localization->Text(L"menu.options.voice.selection");
     VoiceRateMenuItem->Caption = Localization->Text(L"menu.options.voice.rate");
     VoicePreviewMenuItem->Caption = Localization->Text(L"menu.options.voice.preview");
+    VoiceSettingsMenuItem->Caption = Localization->Text(L"menu.options.voice.settings");
     if(VoiceSelectionMenuItem->Count > 0)
     {
         VoiceSelectionMenuItem->Items[0]->Caption =
@@ -1346,6 +1354,7 @@ void __fastcall TInterface::VoiceMenuItemClick(TObject *Sender)
         RailOSVoice::SetEventEnabled(veEmergencyBrake, VoiceSafetyEnabled);
         RailOSVoice::SetEventEnabled(veDerailment, VoiceSafetyEnabled);
         RailOSVoice::SetEventEnabled(veCollision, VoiceSafetyEnabled);
+        RailOSVoice::SetEventEnabled(veSafetyReminder, VoiceSafetyEnabled);
     }
     else if(Item->Tag >= 150 && Item->Tag <= 200)
     {
@@ -1356,7 +1365,61 @@ void __fastcall TInterface::VoiceMenuItemClick(TObject *Sender)
     {
         RailOSVoice::Preview(Localization != NULL ?
             Localization->Text(L"menu.options.voice.preview_text") :
-            UnicodeString(L"中文语音播报试听。"));
+            UnicodeString(L"Voice announcement preview."));
+    }
+    else if(Item->Tag == 301)
+    {
+        TVoiceSettingsModel Settings;
+        Settings.Enabled = VoiceEnabled;
+        Settings.OperationalEventsEnabled = VoiceEnterEnabled;
+        Settings.SafetyEventsEnabled = VoiceSafetyEnabled;
+        Settings.MasterVolume = VoiceVolume;
+        Settings.SpeechRate = VoiceSpeechRate;
+        Settings.VoiceTokenId = VoiceTokenId;
+        Settings.ApplicationVersion = GetVersion();
+        Settings.Language = SelectedLanguage;
+
+        if(EditVoiceSettings(this, Localization, Settings, VoiceDescriptors))
+        {
+            VoiceEnabled = Settings.Enabled;
+            VoiceEnterEnabled = Settings.OperationalEventsEnabled;
+            VoiceSafetyEnabled = Settings.SafetyEventsEnabled;
+            VoiceVolume = Settings.MasterVolume;
+            VoiceSpeechRate = Settings.SpeechRate;
+            VoiceTokenId = Settings.VoiceTokenId;
+
+            RailOSVoice::SetEnabled(VoiceEnabled);
+            RailOSVoice::SetMasterVolume(VoiceVolume);
+            RailOSVoice::SetVoice(VoiceTokenId);
+            RailOSVoice::SetSpeechRate(VoiceSpeechRate);
+            const TVoiceEventType OperationalEvents[] = {
+                veTrainApproachingArea, veTrainEnteredArea,
+                veTrainReadyToDepart, veTrainLate, veTrainApproachingPass,
+                veTrainStoppedAtStation, veTrainDeparted, veTrainPassing,
+                veTrainDirectionChange
+            };
+            for(unsigned int Index = 0;
+                Index < sizeof(OperationalEvents) / sizeof(OperationalEvents[0]);
+                ++Index)
+                RailOSVoice::SetEventEnabled(OperationalEvents[Index], VoiceEnterEnabled);
+            const TVoiceEventType SafetyEvents[] = {
+                veSignalPassedAtDanger, veEmergencyBrake, veDerailment,
+                veCollision, veSafetyReminder
+            };
+            for(unsigned int Index = 0;
+                Index < sizeof(SafetyEvents) / sizeof(SafetyEvents[0]);
+                ++Index)
+                RailOSVoice::SetEventEnabled(SafetyEvents[Index], VoiceSafetyEnabled);
+            ApplySelectedLanguage();
+        }
+        else
+        {
+            // Preview may temporarily switch voice/rate. Restore persisted
+            // values when the dialog is cancelled.
+            RailOSVoice::SetMasterVolume(VoiceVolume);
+            RailOSVoice::SetVoice(VoiceTokenId);
+            RailOSVoice::SetSpeechRate(VoiceSpeechRate);
+        }
     }
     else if(Item->Tag >= 401 && Item->Tag <= 407)
     {
@@ -20125,6 +20188,7 @@ void TInterface::LoadConfigFile(int Caller, bool FirstLoad, bool &NoConfigFile) 
         RailOSVoice::SetEventEnabled(veEmergencyBrake, VoiceSafetyEnabled);
         RailOSVoice::SetEventEnabled(veDerailment, VoiceSafetyEnabled);
         RailOSVoice::SetEventEnabled(veCollision, VoiceSafetyEnabled);
+        RailOSVoice::SetEventEnabled(veSafetyReminder, VoiceSafetyEnabled);
         RailOSVoice::SetVoice(VoiceTokenId);
         RailOSVoice::SetSpeechRate(VoiceSpeechRate);
         Utilities->CallLogPop(2402);  //moved here from inside 'else' at v2.13.1

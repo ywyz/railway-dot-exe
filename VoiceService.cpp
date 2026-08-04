@@ -257,7 +257,7 @@ public:
         {
             // MCI WAV playback does not require COM. Keep the adapter alive so
             // a complete local voice pack remains usable without SAPI.
-            warning = UnicodeString(L"Windows SAPI 初始化失败，仅使用本地 WAV 语音包");
+            warning = UnicodeString(L"voice.status.sapi_initialization_failed");
             return true;
         }
 
@@ -265,7 +265,7 @@ public:
             reinterpret_cast<void **>(&Voice));
         if(FAILED(result) || Voice == 0)
         {
-            warning = UnicodeString(L"未找到 Windows SAPI 语音引擎，仅使用本地 WAV 语音包");
+            warning = UnicodeString(L"voice.status.sapi_unavailable");
             // A matching WAV clip is still a valid offline output. Missing
             // clips fail independently and never reach simulation code.
             return true;
@@ -275,7 +275,7 @@ public:
         {
             // Retain SAPI's default voice. This is deliberately a warning,
             // never a simulation error and never a reason to use the network.
-            warning = UnicodeString(L"未安装简体中文 SAPI 语音，已回退到 Windows 默认语音");
+            warning = UnicodeString(L"voice.status.default_voice_fallback");
         }
         Voice->SetRate(ToSapiRate(RequestedRate));
         return true;
@@ -416,7 +416,7 @@ struct TVoiceService::TSharedState
 
     TSharedState(const TVoiceServiceConfig &config, TVoiceOutputFactory outputFactory) :
         References(1), Stopping(0), StopEvent(0), QueueEvent(0),
-        InterruptEvent(0), Config(config), NextSequence(0),
+        InterruptEvent(0), Config(config), Status(L"voice.status.starting"), NextSequence(0),
         OutputFactory(outputFactory), Speaking(false), CurrentType(veSafetyReminder)
     {
         if(Config.QueueCapacity == 0)
@@ -473,7 +473,7 @@ bool EnumerateWindowsSapiVoices(std::vector<TVoiceDescriptor> &voices,
     const bool uninitialize = SUCCEEDED(initialized);
     if(FAILED(initialized) && initialized != RPC_E_CHANGED_MODE)
     {
-        warning = UnicodeString(L"无法初始化 Windows 语音枚举");
+        warning = UnicodeString(L"voice.status.enumeration_failed");
         return false;
     }
 
@@ -527,7 +527,7 @@ bool EnumerateWindowsSapiVoices(std::vector<TVoiceDescriptor> &voices,
     }
     if(voices.empty())
     {
-        warning = UnicodeString(L"未找到已安装的 Windows SAPI 语音");
+        warning = UnicodeString(L"voice.status.no_installed_voices");
         return false;
     }
     warning = UnicodeString();
@@ -553,7 +553,7 @@ TVoiceService::TVoiceService(const TVoiceServiceConfig &config,
     State = new TSharedState(config, outputFactory);
     if(State->StopEvent == 0 || State->QueueEvent == 0 || State->InterruptEvent == 0)
     {
-        State->Status = UnicodeString(L"无法创建语音后台同步对象，语音已安全禁用");
+        State->Status = UnicodeString(L"voice.status.synchronization_failed");
         State->Config.Enabled = false;
         return;
     }
@@ -563,7 +563,7 @@ TVoiceService::TVoiceService(const TVoiceServiceConfig &config,
     if(WorkerHandle == 0)
     {
         ReleaseReference(State);
-        State->Status = UnicodeString(L"无法创建语音后台线程，语音已安全禁用");
+        State->Status = UnicodeString(L"voice.status.thread_creation_failed");
         State->Config.Enabled = false;
     }
 }
@@ -869,7 +869,15 @@ DWORD WINAPI TVoiceService::WorkerEntry(void *context)
             UnicodeString warning;
             outputReady = output->Initialize(warning);
             EnterCriticalSection(&state->Lock);
-            state->Status = warning;
+            state->Status = !warning.IsEmpty() ? warning :
+                (outputReady ? UnicodeString(L"voice.status.ready") :
+                    UnicodeString(L"voice.status.output_unavailable"));
+            LeaveCriticalSection(&state->Lock);
+        }
+        else
+        {
+            EnterCriticalSection(&state->Lock);
+            state->Status = UnicodeString(L"voice.status.output_unavailable");
             LeaveCriticalSection(&state->Lock);
         }
 
@@ -962,7 +970,7 @@ DWORD WINAPI TVoiceService::WorkerEntry(void *context)
     catch(...)
     {
         EnterCriticalSection(&state->Lock);
-        state->Status = UnicodeString(L"语音后台发生错误，调度运行不受影响");
+        state->Status = UnicodeString(L"voice.status.worker_error");
         ++state->Stats.OutputFailures;
         LeaveCriticalSection(&state->Lock);
     }

@@ -75,6 +75,36 @@ unstable keys, non-string values, missing/extra keys, malformed placeholders,
 and placeholder name/count/type mismatches. It also exercises missing-entry and
 damaged-entry fallback using an in-memory fixture.
 
+The repository also contains a review-oriented English leakage scanner:
+
+```powershell
+pwsh -NoProfile -File tools/LocalizationAudit/Invoke-LocalizationAudit.ps1 `
+  -Output artifacts/localization-audit.json
+pwsh -NoProfile -File tests/localization/LocalizationAudit.Tests.ps1
+```
+
+Its machine-readable report records the source file, line, UI sink, literal,
+suggested key and verification state for each candidate. It is intentionally a
+review inventory rather than a zero-finding release gate: legacy RailOS still
+contains diagnostic and secondary-window English that must be migrated in
+bounded slices. Intentional protocol literals require a narrow rule and reason
+in `tools/LocalizationAudit/allowlist.json`; broad wildcard exemptions are not
+accepted.
+
+## Translation ownership and review
+
+The ChineseRailOS maintainers own resource-key additions and merge decisions.
+Changes to ordinary UI wording require locale parity and placeholder checks.
+Changes that affect signalling, block working, route setting, dispatch orders,
+train movement or safety meaning require review by at least one Chinese railway
+terminology reviewer before merge. The pull request records the reviewer and
+the affected keys; reviewers verify the text in its actual window, not only in
+the JSON file.
+
+English leakage reports should use `Docs/BUG_REPORT_TEMPLATE_ZH_CN.md` and may
+include the settings dialog's non-sensitive diagnostic text. That text excludes
+map/timetable names, personal paths, user names and spoken event content.
+
 `Localization.cpp` and `Localization.h` are registered in `railway.cbproj` and
 the main form owns the runtime service. New UI migrations should use stable keys
 and `UnicodeString`; do not add language conditionals to simulation code.
