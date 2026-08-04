@@ -174,9 +174,35 @@ function Invoke-TDumpImports([string] $TdumpPath, [string] $BinaryPath) {
     $combined
 }
 
-function Find-UniqueRedistFile([string] $RedistDirectory, [string] $Name) {
-    $matches = @(Get-ChildItem -LiteralPath $RedistDirectory -Recurse -File |
-        Where-Object { $_.Name -ieq $Name })
+function New-RedistFileIndex([string] $RedistDirectory) {
+    $index = [Collections.Generic.Dictionary[string,Collections.Generic.List[IO.FileInfo]]]::new(
+        [StringComparer]::OrdinalIgnoreCase)
+    foreach ($file in @(Get-ChildItem -LiteralPath $RedistDirectory -Recurse -File)) {
+        $matches = $null
+        if (-not $index.TryGetValue($file.Name, [ref]$matches)) {
+            $matches = [Collections.Generic.List[IO.FileInfo]]::new()
+            $index.Add($file.Name, $matches)
+        }
+        $matches.Add($file)
+    }
+    $index
+}
+
+function Find-UniqueRedistFile {
+    param(
+        [Parameter(Mandatory)][string] $RedistDirectory,
+        [Parameter(Mandatory)][string] $Name,
+        [Collections.Generic.Dictionary[string,Collections.Generic.List[IO.FileInfo]]] $Index
+    )
+    $indexedMatches = $null
+    if ($null -eq $Index) {
+        $matches = @(Get-ChildItem -LiteralPath $RedistDirectory -Recurse -File |
+            Where-Object { $_.Name -ieq $Name })
+    }
+    elseif ($Index.TryGetValue($Name, [ref]$indexedMatches)) {
+        $matches = @($indexedMatches)
+    }
+    else { $matches = @() }
     if ($matches.Count -eq 0) { return $null }
     if ($matches.Count -gt 1) {
         $hashes = @($matches | ForEach-Object { Get-Sha256 $_.FullName } | Sort-Object -Unique)
@@ -199,6 +225,7 @@ function Resolve-RedistDependencies {
         [Parameter(Mandatory)][string] $TdumpPath
     )
     $redistRoot = (Resolve-Path -LiteralPath $RedistDirectory).Path.TrimEnd('\')
+    $redistIndex = New-RedistFileIndex $redistRoot
     $queue = [Collections.Generic.Queue[string]]::new()
     $queue.Enqueue((Resolve-Path -LiteralPath $Executable).Path)
     $visited = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -210,7 +237,7 @@ function Resolve-RedistDependencies {
         if (-not $visited.Add($binary)) { continue }
         foreach ($name in (Invoke-TDumpImports $TdumpPath $binary)) {
             if ($resolved.ContainsKey($name)) { continue }
-            $file = Find-UniqueRedistFile $redistRoot $name
+            $file = Find-UniqueRedistFile -RedistDirectory $redistRoot -Name $name -Index $redistIndex
             if ($null -ne $file) {
                 $resolved.Add($name, $file)
                 $queue.Enqueue($file.FullName)
