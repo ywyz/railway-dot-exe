@@ -64,31 +64,31 @@ $mapDefinitions = @(
         order = 1; slug = 'shanghai-hongqiao'; title = '上海虹桥（地图标题“虹桥站”）'
         workshopId = '2614375965'; gameVersion = '1.1.20'; mapUuid = '62b86cb4-c3d1-4025-81f2-27ba31c07497'
         sourceFile = 'level.txt'; packagePath = 'maps/01-shanghai-hongqiao/level.txt'; inputKind = 'legacy-level-text'
-        expectedSize = 140776L; expectedSha256 = '0993411bb693b155aecd8835f2b48a538037e715abeb84cf785f6c2bfd873273'; includeTimetable = $true
+        expectedSize = 140776L; expectedSha256 = '0993411bb693b155aecd8835f2b48a538037e715abeb84cf785f6c2bfd873273'; includeTimetable = $true; exportScale = 1
     },
     [ordered]@{
         order = 2; slug = 'nanjing-south'; title = '南京南站'
         workshopId = '2544936506'; gameVersion = $null; mapUuid = 'f18b521c-25a9-4631-80f1-701b799afe90'
         sourceFile = 'level.txt'; packagePath = 'maps/02-nanjing-south/level.txt'; inputKind = 'legacy-level-text'
-        expectedSize = 45044L; expectedSha256 = 'd06b91db8cdc444c07d1466f61c8a8976020a6469842ea2c6340252f51fa64f8'; includeTimetable = $true
+        expectedSize = 45044L; expectedSha256 = 'd06b91db8cdc444c07d1466f61c8a8976020a6469842ea2c6340252f51fa64f8'; includeTimetable = $true; exportScale = 1
     },
     [ordered]@{
         order = 3; slug = 'nantong'; title = '南通站'
         workshopId = '3333279742'; gameVersion = '2.2.5'; mapUuid = 'b9e0c25e-2a5d-4855-96a7-08e5a7f580d1'
         sourceFile = 'savedMap.bytes'; packagePath = 'maps/03-nantong/savedMap.bytes'; inputKind = 'saved-map-messagepack-lz4-block-array'
-        expectedSize = 105922L; expectedSha256 = 'fdf78a832cfec7912fdf73134c0b8be2a692bb1358f060100e11d8213a9c901b'; includeTimetable = $false
+        expectedSize = 105922L; expectedSha256 = 'fdf78a832cfec7912fdf73134c0b8be2a692bb1358f060100e11d8213a9c901b'; includeTimetable = $false; exportScale = 1
     },
     [ordered]@{
         order = 4; slug = 'qinhuangdao-hub'; title = '秦皇岛枢纽'
         workshopId = '3722742981'; gameVersion = '2.3.24'; mapUuid = 'e5b5ffa7-1900-49ee-acc5-9659223d74e7'
         sourceFile = 'savedMap.bytes'; packagePath = 'maps/04-qinhuangdao-hub/savedMap.bytes'; inputKind = 'saved-map-messagepack-lz4-block-array'
-        expectedSize = 488048L; expectedSha256 = '1540d814f6a2e88d1423569b074d7d83eab13f7a21d28bfae7b655db3eebb75a'; includeTimetable = $false
+        expectedSize = 488048L; expectedSha256 = '1540d814f6a2e88d1423569b074d7d83eab13f7a21d28bfae7b655db3eebb75a'; includeTimetable = $false; exportScale = 2
     },
     [ordered]@{
         order = 5; slug = 'nanjing-hub'; title = '南京枢纽'
         workshopId = '2603402768'; gameVersion = '2.0.11'; mapUuid = '3914e0be-0c79-4de2-8dcf-c5f2ef8cc2ea'
         sourceFile = 'savedMap.bytes'; packagePath = 'maps/05-nanjing-hub/savedMap.bytes'; inputKind = 'saved-map-messagepack-lz4-block-array'
-        expectedSize = 681786L; expectedSha256 = '1d4a47e5106636e0ea524270af5e726bf2241e74d707852d4d82192211d1e245'; includeTimetable = $false
+        expectedSize = 681786L; expectedSha256 = '1d4a47e5106636e0ea524270af5e726bf2241e74d707852d4d82192211d1e245'; includeTimetable = $false; exportScale = 1
     }
 )
 
@@ -115,6 +115,7 @@ foreach ($map in $mapDefinitions) {
         mapUuid = $map.mapUuid
         inputKind = $map.inputKind
         inputPath = $map.packagePath
+        exportScale = $map.exportScale
         size = $map.expectedSize
         sha256 = $map.expectedSha256
         dependencies = @()
@@ -173,7 +174,7 @@ try {
         if ($existingConversionFiles.Count -eq 0) {
             $arguments = @(
                 'run', '--project', $ConverterCliProject, '-c', 'Release', '--no-build', '--',
-                'convert', $sourcePath, '--output', $devPath, '--report', $reportPath
+                'convert', $sourcePath, '--output', $devPath, '--report', $reportPath, '--scale', $map.exportScale
             )
             if ($map.includeTimetable) {
                 $arguments += @('--timetable', $timetablePath, '--profiles', $temporaryProfiles)
@@ -234,6 +235,7 @@ try {
             order = $map.order
             title = $map.title
             inputKind = [string]$report.source.inputKind
+            exportScale = $map.exportScale
             nodes = [int]$report.summary.nodeCount
             edges = [int]$report.summary.edgeCount
             services = [int]$report.summary.serviceCount
@@ -267,7 +269,7 @@ $conversionSummaryBytes = $utf8.GetBytes($conversionSummaryText)
 $manifest = [ordered]@{
     schemaVersion = 1
     packageId = 'ChineseRailOS-authorized-map-tests'
-    packageVersion = '1.1.0'
+    packageVersion = '1.2.0'
     deterministicEpochUtc = '2000-01-01T00:00:00Z'
     purpose = 'ChineseRailOS converter regression on Windows Server without Steam'
     authorization = [ordered]@{
@@ -318,6 +320,8 @@ converted/*.dev 草稿；五张地图必须按下列顺序测试：
 1. `converted` 目录中的五个 `.dev` 已通过生成器内置的 RailOsDevValidator 结构校验。
 2. `.dev` 只是开发线路草稿，不是可运营的 `.rly`。必须用 RailOS 打开，执行 Track Build，
    检查近似道岔、信号、站台、入口和断点，再另存为 `.rly`。
+   alpha.2 已按 RailOS 轨道目录修复斜线互联，并把不能由单格表达的高阶节点拆成可校验的相邻单元。
+   秦皇岛枢纽使用清单中记录的 `exportScale=2`，为复杂节点拆分预留网格空间。
 3. 前两张 legacy 地图附带 `.ttb` 草稿。它们通过 RailOsTimetableValidator，但使用
    `conversion/train-profiles.json` 中明确、独立选择的测试性能假设，不能当作真实车辆数据。
 4. `conversion-summary.json` 是精简摘要，记录拓扑数量、警告数、DEV/TTB 哈希和验证状态。
@@ -341,6 +345,7 @@ converted/*.dev 草稿；五张地图必须按下列顺序测试：
 - 三个 savedMap.bytes 是 MessagePack-CSharp Lz4BlockArray；不需要同目录的 level.txt、preview.png
   或 stations_orig.json 才能被转换器读取。
 - 本包没有可直接运营的 .rly；所有 .dev 均仍需在 RailOS 中人工检查和 Track Build。
+- 截图不随包发布；旧 level.txt 的紧凑轨道字母表是拓扑来源，合法截图只用于本机几何对照验收。
 - 三张 SavedGame 地图没有可证实的服务语义，因此不生成空白或猜测的 .ttb。
 - 发布者必须在 GitHub Release 之外保留可审计的作者授权证据。本包中的授权声明不替代证据。
 '@

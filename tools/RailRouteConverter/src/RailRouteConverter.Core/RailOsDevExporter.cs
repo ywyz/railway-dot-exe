@@ -15,25 +15,18 @@ public sealed record RailOsExportResult(string OutputPath, int ElementsWritten, 
 
 public sealed class RailOsDevExporter
 {
-    [Flags]
-    private enum ConnectionDirection
+    private enum SemanticFallback
     {
-        None = 0,
-        Left = 1,
-        Right = 2,
-        Up = 4,
-        Down = 8,
-        UpLeft = 16,
-        UpRight = 32,
-        DownLeft = 64,
-        DownRight = 128
+        None,
+        SignalAsTrack,
+        TerminalAsTrack
     }
 
     private sealed class ExportCell
     {
         public required GridPoint Position { get; init; }
         public TrackNode? SourceNode { get; set; }
-        public ConnectionDirection Connections { get; set; }
+        public RailOsTrackDirection Connections { get; set; }
         public KnowledgeState State { get; set; } = KnowledgeState.Known;
     }
 
@@ -44,23 +37,48 @@ public sealed class RailOsDevExporter
         if (options.Scale is < 1 or > 100) throw new ArgumentOutOfRangeException(nameof(options.Scale));
         var diagnostics = new List<Diagnostic>();
         var cells = BuildExportGrid(document, options, diagnostics);
+        NormalizeUnsupportedJunctions(cells, diagnostics);
         var elements = new List<(ExportCell Cell, int SpeedTag, KnowledgeState State)>();
         var ansiNameLosses = 0;
         var approximateElements = 0;
+        var signalTrackFallbacks = 0;
+        var terminalTrackFallbacks = 0;
 
         foreach (var cell in cells.Values.OrderBy(c => c.Position.Y).ThenBy(c => c.Position.X))
         {
             var node = cell.SourceNode;
             if (!string.IsNullOrEmpty(node?.Name) && !RailOsTextEncoding.CanEncode(node.Name))
                 ansiNameLosses++;
-            var (tag, state) = SelectSpeedTag(cell);
+            if (!TrySelectSpeedTag(cell, out var tag, out var state, out var semanticFallback))
+            {
+                diagnostics.Add(new(DiagnosticSeverity.Error, "RAILOS_CONNECTION_MASK_UNSUPPORTED",
+                    $"RailOS has no unambiguous DEV tag for {cell.SourceNode?.Kind ?? TrackNodeKind.Plain} " +
+                    $"at ({cell.Position.X},{cell.Position.Y}) with connection mask 0x{(int)cell.Connections:X2} " +
+                    $"({RailOsTrackCatalog.FormatDirections(cell.Connections)}). Split or annotate this junction before export.",
+                    cell.SourceNode?.Evidence.SourcePath, cell.SourceNode?.Id));
+                continue;
+            }
             if (state != KnowledgeState.Known)
                 approximateElements++;
+            if (semanticFallback == SemanticFallback.SignalAsTrack)
+                signalTrackFallbacks++;
+            else if (semanticFallback == SemanticFallback.TerminalAsTrack)
+                terminalTrackFallbacks++;
             elements.Add((cell, tag, state));
         }
+        if (diagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error))
+            return new(outputPath, 0, diagnostics);
         if (approximateElements > 0)
             diagnostics.Add(new(DiagnosticSeverity.Warning, "RAILOS_ELEMENTS_APPROXIMATE",
                 $"{approximateElements} elements use approximate RailOS speed tags and require Track Build inspection.", "$"));
+        if (signalTrackFallbacks > 0)
+            diagnostics.Add(new(DiagnosticSeverity.Warning, "RAILOS_SIGNAL_GEOMETRY_APPROXIMATE",
+                $"{signalTrackFallbacks} Rail Route signals are on curves, points or endpoints that RailOS cannot represent as signal tags; " +
+                "their track connectivity was preserved and signal placement was left for manual Track Build review.", "$"));
+        if (terminalTrackFallbacks > 0)
+            diagnostics.Add(new(DiagnosticSeverity.Warning, "RAILOS_TERMINAL_GEOMETRY_APPROXIMATE",
+                $"{terminalTrackFallbacks} portals, depots or buffer markers have multiple track links; their connectivity was preserved " +
+                "as ordinary track and terminal placement was left for manual Track Build review.", "$"));
         if (ansiNameLosses > 0)
             diagnostics.Add(new(DiagnosticSeverity.Warning, "RAILOS_ANSI_NAMES_LOST",
                 $"{ansiNameLosses} non-ASCII location names were replaced with '?' for the current RailOS ANSI loader.", "$"));
@@ -226,87 +244,246 @@ public sealed class RailOsDevExporter
         to.Connections |= reverse;
     }
 
-    private static ConnectionDirection ToDirection(int dx, int dy) => (dx, dy) switch
+    private static RailOsTrackDirection ToDirection(int dx, int dy) => (dx, dy) switch
     {
-        (-1, 0) => ConnectionDirection.Left,
-        (1, 0) => ConnectionDirection.Right,
-        (0, -1) => ConnectionDirection.Up,
-        (0, 1) => ConnectionDirection.Down,
-        (-1, -1) => ConnectionDirection.UpLeft,
-        (1, -1) => ConnectionDirection.UpRight,
-        (-1, 1) => ConnectionDirection.DownLeft,
-        (1, 1) => ConnectionDirection.DownRight,
-        _ => ConnectionDirection.None
+        (-1, 0) => RailOsTrackDirection.Left,
+        (1, 0) => RailOsTrackDirection.Right,
+        (0, -1) => RailOsTrackDirection.Up,
+        (0, 1) => RailOsTrackDirection.Down,
+        (-1, -1) => RailOsTrackDirection.UpLeft,
+        (1, -1) => RailOsTrackDirection.UpRight,
+        (-1, 1) => RailOsTrackDirection.DownLeft,
+        (1, 1) => RailOsTrackDirection.DownRight,
+        _ => RailOsTrackDirection.None
     };
 
-    private static (int Tag, KnowledgeState State) SelectSpeedTag(ExportCell cell)
+    private static void NormalizeUnsupportedJunctions(
+        Dictionary<(int X, int Y), ExportCell> cells,
+        List<Diagnostic> diagnostics)
+    {
+        var splitCount = 0;
+        while (true)
+        {
+            var candidate = cells.Values
+                .Where(cell => DirectionCount(cell.Connections) >= 3 &&
+                               !RailOsTrackCatalog.TrySelectConnectedTag(cell.Connections, out _))
+                .OrderBy(cell => cell.Position.Y)
+                .ThenBy(cell => cell.Position.X)
+                .FirstOrDefault(cell => TrySplitUnsupportedJunction(cells, cell));
+            if (candidate is null)
+                break;
+            splitCount++;
+        }
+
+        if (splitCount > 0)
+            diagnostics.Add(new(DiagnosticSeverity.Warning, "RAILOS_JUNCTION_SPLIT_APPROXIMATE",
+                $"{splitCount} high-degree Rail Route junctions were expanded into adjacent RailOS track cells " +
+                "to preserve reciprocal connectivity. Inspect their route geometry in Track Build.", "$"));
+    }
+
+    private static bool TrySplitUnsupportedJunction(
+        Dictionary<(int X, int Y), ExportCell> cells,
+        ExportCell center)
+    {
+        var originalDirections = RailOsTrackCatalog.EachDirection(center.Connections).ToArray();
+        if (originalDirections.Length < 3)
+            return false;
+
+        var extensionDirections = RailOsTrackCatalog.EachDirection(
+            RailOsTrackDirection.Left | RailOsTrackDirection.Right |
+            RailOsTrackDirection.Up | RailOsTrackDirection.Down |
+            RailOsTrackDirection.UpLeft | RailOsTrackDirection.UpRight |
+            RailOsTrackDirection.DownLeft | RailOsTrackDirection.DownRight)
+            .Select(direction =>
+            {
+                var offset = RailOsTrackCatalog.Offset(direction);
+                cells.TryGetValue((center.Position.X + offset.X, center.Position.Y + offset.Y), out var cell);
+                var connected = center.Connections.HasFlag(direction);
+                return (Direction: direction, Cell: cell, Connected: connected);
+            })
+            .Where(candidate => candidate.Cell is null && !candidate.Connected ||
+                                candidate.Cell is not null && candidate.Connected &&
+                                candidate.Cell.Connections.HasFlag(RailOsTrackCatalog.Reciprocal(candidate.Direction)))
+            .OrderBy(candidate => candidate.Cell is null ? 0 : 1)
+            .ThenBy(candidate => (int)candidate.Direction)
+            .ToArray();
+
+        foreach (var extensionCandidate in extensionDirections)
+        {
+            var extensionDirection = extensionCandidate.Direction;
+            var extensionOffset = RailOsTrackCatalog.Offset(extensionDirection);
+            var extensionKey = (center.Position.X + extensionOffset.X, center.Position.Y + extensionOffset.Y);
+            var existingExtension = extensionCandidate.Cell;
+
+            var subsetLimit = 1 << originalDirections.Length;
+            for (var subset = 1; subset < subsetLimit - 1; subset++)
+            {
+                var movedDirections = originalDirections
+                    .Where((direction, index) => direction != extensionDirection && (subset & (1 << index)) != 0)
+                    .ToArray();
+                if (movedDirections.Length == 0)
+                    continue;
+                var retainedDirections = originalDirections.Except(movedDirections).ToArray();
+                var centerMask = retainedDirections.Aggregate(
+                    extensionDirection, (mask, direction) => mask | direction);
+                if (!CanRepresent(center, centerMask))
+                    continue;
+
+                var extensionMask = existingExtension?.Connections ?? RailOsTrackCatalog.Reciprocal(extensionDirection);
+                var neighbourChanges = new List<(ExportCell Cell, RailOsTrackDirection Mask)>();
+                var valid = true;
+                foreach (var movedDirection in movedDirections)
+                {
+                    var neighbourOffset = RailOsTrackCatalog.Offset(movedDirection);
+                    var neighbourKey = (center.Position.X + neighbourOffset.X, center.Position.Y + neighbourOffset.Y);
+                    if (!cells.TryGetValue(neighbourKey, out var neighbour) ||
+                        !neighbour.Connections.HasFlag(RailOsTrackCatalog.Reciprocal(movedDirection)))
+                    {
+                        valid = false;
+                        break;
+                    }
+
+                    var deltaX = neighbourOffset.X - extensionOffset.X;
+                    var deltaY = neighbourOffset.Y - extensionOffset.Y;
+                    if (Math.Abs(deltaX) > 1 || Math.Abs(deltaY) > 1)
+                    {
+                        valid = false;
+                        break;
+                    }
+                    var fromExtension = ToDirection(deltaX, deltaY);
+                    if (fromExtension == RailOsTrackDirection.None || extensionMask.HasFlag(fromExtension))
+                    {
+                        valid = false;
+                        break;
+                    }
+
+                    extensionMask |= fromExtension;
+                    var neighbourMask = neighbour.Connections & ~RailOsTrackCatalog.Reciprocal(movedDirection);
+                    neighbourMask |= RailOsTrackCatalog.Reciprocal(fromExtension);
+                    if (!CanRepresent(neighbour, neighbourMask))
+                    {
+                        valid = false;
+                        break;
+                    }
+                    neighbourChanges.Add((neighbour, neighbourMask));
+                }
+
+                var extension = existingExtension ?? new ExportCell
+                    {
+                        Position = new GridPoint(extensionKey.Item1, extensionKey.Item2),
+                        State = KnowledgeState.Approximate
+                    };
+                if (!valid || !CanRepresent(extension, extensionMask))
+                    continue;
+
+                center.Connections = centerMask;
+                center.State = KnowledgeState.Approximate;
+                extension.Connections = extensionMask;
+                extension.State = KnowledgeState.Approximate;
+                foreach (var (neighbour, mask) in neighbourChanges)
+                {
+                    neighbour.Connections = mask;
+                    neighbour.State = KnowledgeState.Approximate;
+                }
+                if (existingExtension is null)
+                    cells.Add(extensionKey, extension);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool CanRepresent(ExportCell cell, RailOsTrackDirection directions)
+    {
+        var previous = cell.Connections;
+        cell.Connections = directions;
+        var representable = TrySelectSpeedTag(cell, out _, out _, out _);
+        cell.Connections = previous;
+        return representable;
+    }
+
+    private static int DirectionCount(RailOsTrackDirection directions) =>
+        RailOsTrackCatalog.EachDirection(directions).Count();
+
+    private static bool TrySelectSpeedTag(
+        ExportCell cell,
+        out int tag,
+        out KnowledgeState state,
+        out SemanticFallback semanticFallback)
     {
         var node = cell.SourceNode;
         var directions = cell.Connections;
-        var state = cell.State;
+        state = cell.State;
+        semanticFallback = SemanticFallback.None;
         if (node?.Kind == TrackNodeKind.Signal)
-            return directions switch
+        {
+            tag = directions switch
             {
-                ConnectionDirection.Left | ConnectionDirection.Right => (68, KnowledgeState.Approximate),
-                ConnectionDirection.Up | ConnectionDirection.Down => (70, KnowledgeState.Approximate),
-                ConnectionDirection.UpLeft | ConnectionDirection.DownRight => (72, KnowledgeState.Approximate),
-                ConnectionDirection.UpRight | ConnectionDirection.DownLeft => (74, KnowledgeState.Approximate),
-                _ => (SelectConnectedTag(directions), KnowledgeState.Approximate)
+                RailOsTrackDirection.Left | RailOsTrackDirection.Right => 68,
+                RailOsTrackDirection.Up | RailOsTrackDirection.Down => 70,
+                RailOsTrackDirection.UpLeft | RailOsTrackDirection.DownRight => 72,
+                RailOsTrackDirection.UpRight | RailOsTrackDirection.DownLeft => 74,
+                _ => 0
             };
-        if (node?.Kind is TrackNodeKind.Portal or TrackNodeKind.Depot)
-            return (SelectTerminalTag(directions, 80), KnowledgeState.Approximate);
-        if (node?.Kind == TrackNodeKind.BufferStop)
-            return (SelectTerminalTag(directions, 60), KnowledgeState.Approximate);
-
-        var tag = SelectConnectedTag(directions);
-        if (tag == 1 && directions != (ConnectionDirection.Left | ConnectionDirection.Right))
             state = KnowledgeState.Approximate;
-        return (tag, state);
+            if (tag != 0)
+                return true;
+            if (RailOsTrackCatalog.TrySelectConnectedTag(directions, out tag))
+            {
+                semanticFallback = SemanticFallback.SignalAsTrack;
+                return true;
+            }
+            return false;
+        }
+        if (node?.Kind is TrackNodeKind.Portal or TrackNodeKind.Depot)
+        {
+            state = KnowledgeState.Approximate;
+            if (TrySelectTerminalTag(directions, 80, out tag))
+                return true;
+            if (RailOsTrackCatalog.TrySelectConnectedTag(directions, out tag))
+            {
+                semanticFallback = SemanticFallback.TerminalAsTrack;
+                return true;
+            }
+            return false;
+        }
+        if (node?.Kind == TrackNodeKind.BufferStop)
+        {
+            state = KnowledgeState.Approximate;
+            if (TrySelectTerminalTag(directions, 60, out tag))
+                return true;
+            if (RailOsTrackCatalog.TrySelectConnectedTag(directions, out tag))
+            {
+                semanticFallback = SemanticFallback.TerminalAsTrack;
+                return true;
+            }
+            return false;
+        }
+
+        return RailOsTrackCatalog.TrySelectConnectedTag(directions, out tag);
     }
 
-    private static int SelectConnectedTag(ConnectionDirection directions) => directions switch
+    private static bool TrySelectTerminalTag(RailOsTrackDirection directions, int baseTag, out int tag)
     {
-        ConnectionDirection.Left | ConnectionDirection.Right => 1,
-        ConnectionDirection.Up | ConnectionDirection.Down => 2,
-        ConnectionDirection.Right | ConnectionDirection.Up => 3,
-        ConnectionDirection.Left | ConnectionDirection.Up => 4,
-        ConnectionDirection.Right | ConnectionDirection.Down => 5,
-        ConnectionDirection.Left | ConnectionDirection.Down => 6,
-        ConnectionDirection.UpLeft | ConnectionDirection.DownRight => 18,
-        ConnectionDirection.UpRight | ConnectionDirection.DownLeft => 19,
-        ConnectionDirection.Left | ConnectionDirection.Right | ConnectionDirection.Down => 7,
-        ConnectionDirection.Left | ConnectionDirection.Right | ConnectionDirection.Up => 9,
-        ConnectionDirection.Up | ConnectionDirection.Down | ConnectionDirection.Left => 11,
-        ConnectionDirection.Up | ConnectionDirection.Down | ConnectionDirection.Right => 12,
-        ConnectionDirection.Left | ConnectionDirection.Right | ConnectionDirection.Up | ConnectionDirection.Down => 15,
-        ConnectionDirection.Right => 60,
-        ConnectionDirection.Left => 61,
-        ConnectionDirection.Down => 62,
-        ConnectionDirection.Up => 63,
-        ConnectionDirection.UpRight => 64,
-        ConnectionDirection.UpLeft => 65,
-        ConnectionDirection.DownRight => 66,
-        ConnectionDirection.DownLeft => 67,
-        _ => 1
-    };
+        var offset = directions switch
+        {
+            RailOsTrackDirection.Right => 0,
+            RailOsTrackDirection.Left => 1,
+            RailOsTrackDirection.Up => 2,
+            RailOsTrackDirection.Down => 3,
+            RailOsTrackDirection.DownRight => 4,
+            RailOsTrackDirection.DownLeft => 5,
+            RailOsTrackDirection.UpRight => 6,
+            RailOsTrackDirection.UpLeft => 7,
+            _ => -1
+        };
+        tag = offset < 0 ? 0 : baseTag + offset;
+        return offset >= 0;
+    }
 
-    private static int SelectTerminalTag(ConnectionDirection directions, int baseTag) => directions switch
-    {
-        ConnectionDirection.Right => baseTag,
-        ConnectionDirection.Left => baseTag + 1,
-        ConnectionDirection.Down => baseTag + 2,
-        ConnectionDirection.Up => baseTag + 3,
-        ConnectionDirection.UpRight => baseTag + 4,
-        ConnectionDirection.UpLeft => baseTag + 5,
-        ConnectionDirection.DownRight => baseTag + 6,
-        ConnectionDirection.DownLeft => baseTag + 7,
-        _ => baseTag
-    };
+    private static bool RequiresAttribute(int speedTag) => RailOsTrackCatalog.RequiresAttribute(speedTag);
 
-    private static bool RequiresAttribute(int speedTag) =>
-        speedTag is >= 7 and <= 14 or >= 28 and <= 43 or >= 68 and <= 75 or >= 132 and <= 139;
-
-    private static bool IsSignalTag(int speedTag) => speedTag is >= 68 and <= 75;
+    private static bool IsSignalTag(int speedTag) => RailOsTrackCatalog.IsSignal(speedTag);
 
     // Mirrors TopPlatAllowed/BotPlatAllowed/LeftPlatAllowed/RightPlatAllowed
     // initialized by TTrack in TrackUnit.cpp. Prefer top, bottom, left, right in

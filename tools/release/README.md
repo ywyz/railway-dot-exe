@@ -7,7 +7,7 @@ Embarcadero runtime strictly from the matching BDS 23 `Redist` directory.
 
 ```powershell
 pwsh -NoProfile -File tools/release/New-ChineseRailOSRelease.ps1 `
-  -Version 0.1.0-alpha.1 -Configuration Release
+  -Version 0.1.0-alpha.2 -Configuration Release
 ```
 
 Already-built executables may be supplied with `-Win32Executable` and
@@ -67,7 +67,7 @@ building the VCL application:
 
 ```powershell
 pwsh -NoProfile -File tools/release/New-RailRouteConverterRelease.ps1 `
-  -Version 0.1.0-alpha.1 -OutputDirectory "$env:TEMP/ChineseRailOS-assets"
+  -Version 0.1.0-alpha.2 -OutputDirectory "$env:TEMP/ChineseRailOS-assets"
 ```
 
 The script runs `dotnet publish -r win-x64 --self-contained true`, rejects PDB
@@ -92,7 +92,7 @@ array. Example:
 {
   "schemaVersion": 1,
   "packId": "authorized-demo",
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-alpha.2",
   "title": "Authorized demonstration maps",
   "copyright": "Example map authors",
   "license": "CC-BY-4.0",
@@ -134,9 +134,9 @@ manifest records the asset with kind `converter-test-maps`. Use
 dotnet build tools/RailRouteConverter/RailRouteConverter.sln -c Release
 pwsh -NoProfile -File tools/release/New-ReleaseAssetManifest.ps1 `
   -AssetDirectory "$env:TEMP/ChineseRailOS-assets" `
-  -Version 0.1.0-alpha.1 `
+  -Version 0.1.0-alpha.2 `
   -Commit 0123456789abcdef0123456789abcdef01234567 `
-  -AuthorizedTestMapsZipPath "$env:TEMP/ChineseRailOS-assets/ChineseRailOS-0.1.0-alpha.1-TestMaps.zip" `
+  -AuthorizedTestMapsZipPath "$env:TEMP/ChineseRailOS-assets/ChineseRailOS-0.1.0-alpha.2-TestMaps.zip" `
   -RequireAuthorizedTestMaps -RequireConverter
 ```
 

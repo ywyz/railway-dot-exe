@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using MessagePack;
 using MessagePack.Resolvers;
@@ -7,11 +8,18 @@ var tests = new (string Name, Action Run)[]
 {
     ("legacy metadata, topology and timetable", LegacyMap),
     ("legacy JSON metadata header", LegacyJsonMetadata),
+    ("legacy track alphabet and signal overlay", LegacyTrackAlphabet),
     ("MessagePack-CSharp Lz4BlockArray", SavedMapLz4),
     ("SavedGame 2.3 modelObjectData", SavedGame23ModelData),
     ("invalid saved map rejected", InvalidSavedMap),
     ("file size boundary", FileSizeBoundary),
     ("deterministic RailOS dev draft", DeterministicDev),
+    ("RailOS track catalog covers diagonal and junction tags", RailOsTrackCatalogCoverage),
+    ("RailOS loose diagonal export remains reciprocal", LooseDiagonalDev),
+    ("RailOS dev validator rejects broken reciprocal links", DevValidatorBrokenReciprocalLink),
+    ("RailOS dev validator rejects unknown active tags", DevValidatorUnknownTag),
+    ("high-degree RailOS junction is split with reciprocal links", HighDegreeJunctionSplit),
+    ("unsupported RailOS connection mask returns an error diagnostic", UnsupportedDevConnectionMask),
     ("RailOS dev validator cross-checks inactive platforms", DevValidatorPlatformCrossCheck),
     ("explicit-profile RailOS timetable draft", TimetableDraft),
     ("local-use-only provenance report", ProvenanceReport),
@@ -153,6 +161,211 @@ static void DeterministicDev()
         Equal(2, validation.InactiveElements);
         Equal(2, validation.NamedPlatforms);
     });
+}
+
+static void RailOsTrackCatalogCoverage()
+{
+    var expected = new (RailOsTrackDirection Directions, int Tag)[]
+    {
+        (RailOsTrackDirection.Left | RailOsTrackDirection.Right, 1),
+        (RailOsTrackDirection.Up | RailOsTrackDirection.Down, 2),
+        (RailOsTrackDirection.Right | RailOsTrackDirection.Down, 3),
+        (RailOsTrackDirection.Left | RailOsTrackDirection.Down, 4),
+        (RailOsTrackDirection.Up | RailOsTrackDirection.Right, 5),
+        (RailOsTrackDirection.Up | RailOsTrackDirection.Left, 6),
+        (RailOsTrackDirection.UpRight | RailOsTrackDirection.DownLeft, 18),
+        (RailOsTrackDirection.UpLeft | RailOsTrackDirection.DownRight, 19),
+        (RailOsTrackDirection.DownLeft | RailOsTrackDirection.Right, 20),
+        (RailOsTrackDirection.Left | RailOsTrackDirection.DownRight, 21),
+        (RailOsTrackDirection.UpLeft | RailOsTrackDirection.Right, 22),
+        (RailOsTrackDirection.Left | RailOsTrackDirection.UpRight, 23),
+        (RailOsTrackDirection.UpRight | RailOsTrackDirection.Down, 24),
+        (RailOsTrackDirection.UpLeft | RailOsTrackDirection.Down, 25),
+        (RailOsTrackDirection.Up | RailOsTrackDirection.DownRight, 26),
+        (RailOsTrackDirection.Up | RailOsTrackDirection.DownLeft, 27),
+        (RailOsTrackDirection.Right, 60),
+        (RailOsTrackDirection.Left, 61),
+        (RailOsTrackDirection.Up, 62),
+        (RailOsTrackDirection.Down, 63),
+        (RailOsTrackDirection.DownRight, 64),
+        (RailOsTrackDirection.DownLeft, 65),
+        (RailOsTrackDirection.UpRight, 66),
+        (RailOsTrackDirection.UpLeft, 67),
+        (RailOsTrackDirection.Left | RailOsTrackDirection.Right | RailOsTrackDirection.Up, 7),
+        (RailOsTrackDirection.Left | RailOsTrackDirection.Right | RailOsTrackDirection.Down, 9),
+        (RailOsTrackDirection.Up | RailOsTrackDirection.Down | RailOsTrackDirection.Left, 11),
+        (RailOsTrackDirection.Up | RailOsTrackDirection.Down | RailOsTrackDirection.Right, 12),
+        (RailOsTrackDirection.Left | RailOsTrackDirection.Right | RailOsTrackDirection.UpRight, 28),
+        (RailOsTrackDirection.Left | RailOsTrackDirection.Right | RailOsTrackDirection.UpLeft, 29),
+        (RailOsTrackDirection.Left | RailOsTrackDirection.Right | RailOsTrackDirection.DownRight, 30),
+        (RailOsTrackDirection.Left | RailOsTrackDirection.Right | RailOsTrackDirection.DownLeft, 31),
+        (RailOsTrackDirection.Up | RailOsTrackDirection.Down | RailOsTrackDirection.UpLeft, 32),
+        (RailOsTrackDirection.Up | RailOsTrackDirection.Down | RailOsTrackDirection.UpRight, 33),
+        (RailOsTrackDirection.Up | RailOsTrackDirection.Down | RailOsTrackDirection.DownLeft, 34),
+        (RailOsTrackDirection.Up | RailOsTrackDirection.Down | RailOsTrackDirection.DownRight, 35),
+        (RailOsTrackDirection.UpLeft | RailOsTrackDirection.DownRight | RailOsTrackDirection.Up, 36),
+        (RailOsTrackDirection.UpRight | RailOsTrackDirection.DownLeft | RailOsTrackDirection.Up, 37),
+        (RailOsTrackDirection.UpRight | RailOsTrackDirection.DownLeft | RailOsTrackDirection.Down, 38),
+        (RailOsTrackDirection.UpLeft | RailOsTrackDirection.DownRight | RailOsTrackDirection.Down, 39),
+        (RailOsTrackDirection.UpLeft | RailOsTrackDirection.DownRight | RailOsTrackDirection.Left, 40),
+        (RailOsTrackDirection.UpRight | RailOsTrackDirection.DownLeft | RailOsTrackDirection.Right, 41),
+        (RailOsTrackDirection.UpRight | RailOsTrackDirection.DownLeft | RailOsTrackDirection.Left, 42),
+        (RailOsTrackDirection.UpLeft | RailOsTrackDirection.DownRight | RailOsTrackDirection.Right, 43),
+        (RailOsTrackDirection.Down | RailOsTrackDirection.UpLeft | RailOsTrackDirection.UpRight, 132),
+        (RailOsTrackDirection.Left | RailOsTrackDirection.UpRight | RailOsTrackDirection.DownRight, 133),
+        (RailOsTrackDirection.Up | RailOsTrackDirection.DownRight | RailOsTrackDirection.DownLeft, 134),
+        (RailOsTrackDirection.Right | RailOsTrackDirection.DownLeft | RailOsTrackDirection.UpLeft, 135),
+        (RailOsTrackDirection.DownRight | RailOsTrackDirection.Left | RailOsTrackDirection.Up, 136),
+        (RailOsTrackDirection.DownLeft | RailOsTrackDirection.Up | RailOsTrackDirection.Right, 137),
+        (RailOsTrackDirection.UpLeft | RailOsTrackDirection.Right | RailOsTrackDirection.Down, 138),
+        (RailOsTrackDirection.UpRight | RailOsTrackDirection.Down | RailOsTrackDirection.Left, 139),
+        (RailOsTrackDirection.Left | RailOsTrackDirection.Right | RailOsTrackDirection.Up | RailOsTrackDirection.Down, 15),
+        (RailOsTrackDirection.UpLeft | RailOsTrackDirection.UpRight | RailOsTrackDirection.DownLeft | RailOsTrackDirection.DownRight, 16),
+        (RailOsTrackDirection.UpLeft | RailOsTrackDirection.DownRight | RailOsTrackDirection.Up | RailOsTrackDirection.Down, 44),
+        (RailOsTrackDirection.Up | RailOsTrackDirection.Down | RailOsTrackDirection.UpRight | RailOsTrackDirection.DownLeft, 45),
+        (RailOsTrackDirection.Left | RailOsTrackDirection.Right | RailOsTrackDirection.UpRight | RailOsTrackDirection.DownLeft, 46),
+        (RailOsTrackDirection.UpLeft | RailOsTrackDirection.DownRight | RailOsTrackDirection.Left | RailOsTrackDirection.Right, 47)
+    };
+
+    foreach (var (directions, expectedTag) in expected)
+    {
+        True(RailOsTrackCatalog.TrySelectConnectedTag(directions, out var actualTag),
+            $"No RailOS tag selected for {directions}.");
+        Equal(expectedTag, actualTag);
+    }
+}
+
+static void LooseDiagonalDev() => WithTemporaryDirectory(directory =>
+{
+    var document = SyntheticTopology(RailOsTrackDirection.DownLeft | RailOsTrackDirection.Right);
+    var output = Path.Combine(directory, "loose-diagonal.dev");
+    var result = new RailOsDevExporter().Export(document, output);
+    Equal(3, result.ElementsWritten);
+    True(result.Diagnostics.All(diagnostic => diagnostic.Severity != DiagnosticSeverity.Error),
+        string.Join("; ", result.Diagnostics.Select(diagnostic => diagnostic.Message)));
+    var contents = File.ReadAllText(output);
+    True(contents.Contains("\n0\n20\n0\n0\n", StringComparison.Ordinal),
+        "The DownLeft+Right centre cell was not exported as RailOS tag 20.");
+    var validation = new RailOsDevValidator().Validate(output);
+    True(validation.IsValid, string.Join("; ", validation.Errors));
+});
+
+static void LegacyTrackAlphabet() => WithTemporaryDirectory(directory =>
+{
+    var input = Path.Combine(directory, "level.txt");
+    File.WriteAllText(input,
+        "{\"GameVersion\":\"1.1.20\",\"Name\":\"Legacy Alphabet\",\"Uuid\":\"11111111-2222-3333-4444-555555555555\"}\n" +
+        "-\u0301-\nξ-\n+++stations\n+++timetable\n");
+    var result = new MapInputReader().Read(input);
+    Equal(4, result.Topology.Nodes.Count);
+    Equal(2, result.Topology.Edges.Count);
+    Equal(TrackNodeKind.Signal, result.Topology.Nodes.Single(node => node.Position == new GridPoint(0, 0)).Kind);
+    True(result.Diagnostics.Any(diagnostic => diagnostic.Code == "RR_LEGACY_TRACK_ALPHABET_MAPPED"),
+        "Legacy proprietary glyph mapping was not reported.");
+});
+
+static void DevValidatorBrokenReciprocalLink() => WithTemporaryDirectory(directory =>
+{
+    var document = SyntheticTopology(RailOsTrackDirection.Left | RailOsTrackDirection.Right);
+    var output = Path.Combine(directory, "broken.dev");
+    new RailOsDevExporter().Export(document, output);
+    var contents = File.ReadAllText(output);
+    const string validCentre = "\n1\n1\n0\n0\n100\n";
+    const string brokenCentre = "\n1\n2\n0\n0\n100\n";
+    True(contents.Contains(validCentre, StringComparison.Ordinal), "Synthetic centre tag was not found.");
+    File.WriteAllText(output, contents.Replace(validCentre, brokenCentre, StringComparison.Ordinal), Encoding.Latin1);
+    var validation = new RailOsDevValidator().Validate(output);
+    True(!validation.IsValid, "Validator accepted a DEV with non-reciprocal horizontal/vertical links.");
+    True(validation.Errors.Any(error => error.Contains("reciprocal", StringComparison.Ordinal) ||
+                                        error.Contains("missing active coordinate", StringComparison.Ordinal)),
+        "Validator did not identify the broken track links.");
+});
+
+static void DevValidatorUnknownTag() => WithTemporaryDirectory(directory =>
+{
+    var document = SyntheticTopology(RailOsTrackDirection.Left | RailOsTrackDirection.Right);
+    var output = Path.Combine(directory, "unknown-tag.dev");
+    new RailOsDevExporter().Export(document, output);
+    var contents = File.ReadAllText(output);
+    const string validCentre = "\n1\n1\n0\n0\n100\n";
+    const string unknownCentre = "\n1\n76\n0\n0\n100\n";
+    True(contents.Contains(validCentre, StringComparison.Ordinal), "Synthetic centre tag was not found.");
+    File.WriteAllText(output, contents.Replace(validCentre, unknownCentre, StringComparison.Ordinal), Encoding.Latin1);
+    var validation = new RailOsDevValidator().Validate(output);
+    True(!validation.IsValid, "Validator accepted an unknown active-track tag.");
+    True(validation.Errors.Any(error => error.Contains("unknown or non-track speed tag 76", StringComparison.Ordinal)),
+        "Validator did not report the unknown active-track tag.");
+});
+
+static void UnsupportedDevConnectionMask() => WithTemporaryDirectory(directory =>
+{
+    var output = Path.Combine(directory, "unsupported.dev");
+    var result = new RailOsDevExporter().Export(SyntheticTopology(RailOsTrackDirection.None), output);
+    Equal(0, result.ElementsWritten);
+    True(!File.Exists(output), "Exporter wrote a partial DEV despite an unsupported connection mask.");
+    True(result.Diagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error &&
+                                              diagnostic.Code == "RAILOS_CONNECTION_MASK_UNSUPPORTED"),
+        "Exporter did not return the structured unsupported-mask diagnostic.");
+});
+
+static void HighDegreeJunctionSplit() => WithTemporaryDirectory(directory =>
+{
+    var directions = RailOsTrackDirection.Left | RailOsTrackDirection.Right |
+                     RailOsTrackDirection.Up | RailOsTrackDirection.Down |
+                     RailOsTrackDirection.UpRight;
+    var output = Path.Combine(directory, "split.dev");
+    var result = new RailOsDevExporter().Export(SyntheticTopology(directions), output);
+    True(result.ElementsWritten > 0, "High-degree junction was not exported.");
+    True(result.Diagnostics.Any(diagnostic => diagnostic.Code == "RAILOS_JUNCTION_SPLIT_APPROXIMATE"),
+        "Exporter did not report the approximate junction split.");
+    True(result.Diagnostics.All(diagnostic => diagnostic.Severity != DiagnosticSeverity.Error),
+        string.Join("; ", result.Diagnostics.Select(diagnostic => diagnostic.Message)));
+    var validation = new RailOsDevValidator().Validate(output);
+    True(validation.IsValid, string.Join("; ", validation.Errors));
+});
+
+static ConversionDocument SyntheticTopology(RailOsTrackDirection directions)
+{
+    var evidence = new SourceEvidence("synthetic", "synthetic", null);
+    var nodes = new List<TrackNode>
+    {
+        new() { Id = "centre", Position = new(0, 0), Kind = TrackNodeKind.Plain, Evidence = evidence }
+    };
+    var edges = new List<TrackEdge>();
+    var index = 0;
+    foreach (var direction in Enum.GetValues<RailOsTrackDirection>())
+    {
+        if (direction == RailOsTrackDirection.None || !directions.HasFlag(direction)) continue;
+        var (x, y) = direction switch
+        {
+            RailOsTrackDirection.Left => (-1, 0),
+            RailOsTrackDirection.Right => (1, 0),
+            RailOsTrackDirection.Up => (0, -1),
+            RailOsTrackDirection.Down => (0, 1),
+            RailOsTrackDirection.UpLeft => (-1, -1),
+            RailOsTrackDirection.UpRight => (1, -1),
+            RailOsTrackDirection.DownLeft => (-1, 1),
+            RailOsTrackDirection.DownRight => (1, 1),
+            _ => throw new InvalidOperationException()
+        };
+        var id = $"neighbour-{index}";
+        nodes.Add(new() { Id = id, Position = new(x, y), Kind = TrackNodeKind.Plain, Evidence = evidence });
+        edges.Add(new()
+        {
+            Id = $"edge-{index}", FromNodeId = "centre", ToNodeId = id,
+            Geometry = TrackGeometry.Unknown, Evidence = evidence
+        });
+        index++;
+    }
+    return new()
+    {
+        Source = new()
+        {
+            InputFileName = "synthetic", InputKind = RailRouteInputKind.Unknown,
+            FileSize = 0, Sha256 = new string('0', 64)
+        },
+        Topology = new() { Nodes = nodes, Edges = edges }
+    };
 }
 
 static void DevValidatorPlatformCrossCheck()

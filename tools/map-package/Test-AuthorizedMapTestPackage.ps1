@@ -83,7 +83,7 @@ try {
     $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding utf8 | ConvertFrom-Json -Depth 20
     $expectedEpoch = [DateTime]::new(2000, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
     if ($manifest.schemaVersion -ne 1 -or $manifest.packageId -ne 'ChineseRailOS-authorized-map-tests' -or
-        $manifest.packageVersion -ne '1.1.0' -or ([DateTime]$manifest.deterministicEpochUtc).ToUniversalTime() -ne $expectedEpoch) {
+        $manifest.packageVersion -ne '1.2.0' -or ([DateTime]$manifest.deterministicEpochUtc).ToUniversalTime() -ne $expectedEpoch) {
         throw 'Unexpected map package manifest schema or package ID.'
     }
     if ($manifest.maps.Count -ne 5) { throw 'Manifest must contain exactly five maps.' }
@@ -92,11 +92,11 @@ try {
     }
 
     $expectedMaps = @(
-        [pscustomobject]@{ order = 1; slug = 'shanghai-hongqiao'; title = '上海虹桥（地图标题“虹桥站”）'; workshopId = '2614375965'; gameVersion = '1.1.20'; mapUuid = '62b86cb4-c3d1-4025-81f2-27ba31c07497'; inputKind = 'legacy-level-text'; inputPath = 'maps/01-shanghai-hongqiao/level.txt'; size = 140776L; sha256 = '0993411bb693b155aecd8835f2b48a538037e715abeb84cf785f6c2bfd873273'; devPath = 'converted/01-shanghai-hongqiao.dev'; timetablePath = 'converted/01-shanghai-hongqiao.ttb' }
-        [pscustomobject]@{ order = 2; slug = 'nanjing-south'; title = '南京南站'; workshopId = '2544936506'; gameVersion = $null; mapUuid = 'f18b521c-25a9-4631-80f1-701b799afe90'; inputKind = 'legacy-level-text'; inputPath = 'maps/02-nanjing-south/level.txt'; size = 45044L; sha256 = 'd06b91db8cdc444c07d1466f61c8a8976020a6469842ea2c6340252f51fa64f8'; devPath = 'converted/02-nanjing-south.dev'; timetablePath = 'converted/02-nanjing-south.ttb' }
-        [pscustomobject]@{ order = 3; slug = 'nantong'; title = '南通站'; workshopId = '3333279742'; gameVersion = '2.2.5'; mapUuid = 'b9e0c25e-2a5d-4855-96a7-08e5a7f580d1'; inputKind = 'saved-map-messagepack-lz4-block-array'; inputPath = 'maps/03-nantong/savedMap.bytes'; size = 105922L; sha256 = 'fdf78a832cfec7912fdf73134c0b8be2a692bb1358f060100e11d8213a9c901b'; devPath = 'converted/03-nantong.dev'; timetablePath = $null }
-        [pscustomobject]@{ order = 4; slug = 'qinhuangdao-hub'; title = '秦皇岛枢纽'; workshopId = '3722742981'; gameVersion = '2.3.24'; mapUuid = 'e5b5ffa7-1900-49ee-acc5-9659223d74e7'; inputKind = 'saved-map-messagepack-lz4-block-array'; inputPath = 'maps/04-qinhuangdao-hub/savedMap.bytes'; size = 488048L; sha256 = '1540d814f6a2e88d1423569b074d7d83eab13f7a21d28bfae7b655db3eebb75a'; devPath = 'converted/04-qinhuangdao-hub.dev'; timetablePath = $null }
-        [pscustomobject]@{ order = 5; slug = 'nanjing-hub'; title = '南京枢纽'; workshopId = '2603402768'; gameVersion = '2.0.11'; mapUuid = '3914e0be-0c79-4de2-8dcf-c5f2ef8cc2ea'; inputKind = 'saved-map-messagepack-lz4-block-array'; inputPath = 'maps/05-nanjing-hub/savedMap.bytes'; size = 681786L; sha256 = '1d4a47e5106636e0ea524270af5e726bf2241e74d707852d4d82192211d1e245'; devPath = 'converted/05-nanjing-hub.dev'; timetablePath = $null }
+        [pscustomobject]@{ order = 1; slug = 'shanghai-hongqiao'; title = '上海虹桥（地图标题“虹桥站”）'; workshopId = '2614375965'; gameVersion = '1.1.20'; mapUuid = '62b86cb4-c3d1-4025-81f2-27ba31c07497'; inputKind = 'legacy-level-text'; inputPath = 'maps/01-shanghai-hongqiao/level.txt'; size = 140776L; sha256 = '0993411bb693b155aecd8835f2b48a538037e715abeb84cf785f6c2bfd873273'; exportScale = 1; devPath = 'converted/01-shanghai-hongqiao.dev'; timetablePath = 'converted/01-shanghai-hongqiao.ttb' }
+        [pscustomobject]@{ order = 2; slug = 'nanjing-south'; title = '南京南站'; workshopId = '2544936506'; gameVersion = $null; mapUuid = 'f18b521c-25a9-4631-80f1-701b799afe90'; inputKind = 'legacy-level-text'; inputPath = 'maps/02-nanjing-south/level.txt'; size = 45044L; sha256 = 'd06b91db8cdc444c07d1466f61c8a8976020a6469842ea2c6340252f51fa64f8'; exportScale = 1; devPath = 'converted/02-nanjing-south.dev'; timetablePath = 'converted/02-nanjing-south.ttb' }
+        [pscustomobject]@{ order = 3; slug = 'nantong'; title = '南通站'; workshopId = '3333279742'; gameVersion = '2.2.5'; mapUuid = 'b9e0c25e-2a5d-4855-96a7-08e5a7f580d1'; inputKind = 'saved-map-messagepack-lz4-block-array'; inputPath = 'maps/03-nantong/savedMap.bytes'; size = 105922L; sha256 = 'fdf78a832cfec7912fdf73134c0b8be2a692bb1358f060100e11d8213a9c901b'; exportScale = 1; devPath = 'converted/03-nantong.dev'; timetablePath = $null }
+        [pscustomobject]@{ order = 4; slug = 'qinhuangdao-hub'; title = '秦皇岛枢纽'; workshopId = '3722742981'; gameVersion = '2.3.24'; mapUuid = 'e5b5ffa7-1900-49ee-acc5-9659223d74e7'; inputKind = 'saved-map-messagepack-lz4-block-array'; inputPath = 'maps/04-qinhuangdao-hub/savedMap.bytes'; size = 488048L; sha256 = '1540d814f6a2e88d1423569b074d7d83eab13f7a21d28bfae7b655db3eebb75a'; exportScale = 2; devPath = 'converted/04-qinhuangdao-hub.dev'; timetablePath = $null }
+        [pscustomobject]@{ order = 5; slug = 'nanjing-hub'; title = '南京枢纽'; workshopId = '2603402768'; gameVersion = '2.0.11'; mapUuid = '3914e0be-0c79-4de2-8dcf-c5f2ef8cc2ea'; inputKind = 'saved-map-messagepack-lz4-block-array'; inputPath = 'maps/05-nanjing-hub/savedMap.bytes'; size = 681786L; sha256 = '1d4a47e5106636e0ea524270af5e726bf2241e74d707852d4d82192211d1e245'; exportScale = 1; devPath = 'converted/05-nanjing-hub.dev'; timetablePath = $null }
     )
 
     $expectedEntries = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -122,6 +122,7 @@ try {
             [string]$map.gameVersion -cne [string]$expectedMap.gameVersion -or [string]$map.mapUuid -cne $expectedMap.mapUuid -or
             [string]$map.inputKind -cne $expectedMap.inputKind -or [string]$map.inputPath -cne $expectedMap.inputPath -or
             [long]$map.size -ne $expectedMap.size -or [string]$map.sha256 -cne $expectedMap.sha256 -or
+            [int]$map.exportScale -ne $expectedMap.exportScale -or
             @($map.dependencies).Count -ne 0) {
             throw "Map manifest does not match the authorized fixed source at order $($expectedMap.order)."
         }
@@ -183,7 +184,8 @@ try {
         $map = $manifest.maps[$mapIndex]
         $summaryMap = $conversionSummary.maps[$mapIndex]
         if ([int]$summaryMap.order -ne [int]$map.order -or [string]$summaryMap.title -cne [string]$map.title -or
-            [int]$summaryMap.errors -ne 0 -or [string]$summaryMap.dev.path -cne [string]$map.convertedDev.path -or
+            [int]$summaryMap.errors -ne 0 -or [int]$summaryMap.exportScale -ne [int]$map.exportScale -or
+            [string]$summaryMap.dev.path -cne [string]$map.convertedDev.path -or
             [long]$summaryMap.dev.size -ne [long]$map.convertedDev.size -or
             [string]$summaryMap.dev.sha256 -cne [string]$map.convertedDev.sha256) {
             throw "Conversion summary does not match manifest for $($map.title)."

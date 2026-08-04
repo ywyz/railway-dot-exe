@@ -12,8 +12,6 @@ internal sealed record LegacyParseResult(
 
 internal sealed partial class LegacyLevelParser(ReaderLimits limits)
 {
-    private static readonly HashSet<char> SupportedTrackGlyphs = ['-', '|', '/', '\\', '+', '<', '>', '^', 'v', '~'];
-
     public LegacyParseResult Parse(string text)
     {
         var normalized = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
@@ -95,63 +93,72 @@ internal sealed partial class LegacyLevelParser(ReaderLimits limits)
         Dictionary<string, (string Name, string? Platform)> stations,
         List<Diagnostic> diagnostics)
     {
+        var cellRows = rows.Select(TokenizeGridRow).ToArray();
+        var logicalRows = cellRows.Select(row => string.Concat(row.Select(cell => cell[0]))).ToArray();
+        var platformCells = new Dictionary<(int X, int Y), (string Name, string Platform, bool IsCentre, string Token)>();
+        foreach (var (row, y) in logicalRows.Select((value, index) => (value, index)))
+        foreach (Match match in PlatformToken().Matches(row))
+        {
+            var stationId = match.Groups["id"].Value;
+            if (!stations.TryGetValue(stationId, out var station)) continue;
+            var platform = match.Groups["platform"].Value;
+            var centre = match.Index + match.Length / 2;
+            for (var x = match.Index; x < match.Index + match.Length; x++)
+                platformCells[(x, y)] = (station.Name, platform, x == centre, match.Value);
+        }
+
         var nodes = new List<TrackNode>();
         var byPosition = new Dictionary<(int X, int Y), TrackNode>();
+        var connectionsByPosition = new Dictionary<(int X, int Y), RailOsTrackDirection>();
         var unknownGlyphCount = 0;
-        for (var y = 0; y < rows.Length; y++)
+        var mappedProprietaryGlyphs = 0;
+        var signalOverlays = 0;
+        for (var y = 0; y < cellRows.Length; y++)
         {
             if (rows[y].Length > limits.MaxStringCharacters)
                 throw new MapReadException("Legacy grid row exceeds the configured string limit.", $"$.grid[{y}]");
-            for (var x = 0; x < rows[y].Length; x++)
+            for (var x = 0; x < cellRows[y].Length; x++)
             {
-                var glyph = rows[y][x];
-                if (!SupportedTrackGlyphs.Contains(glyph))
+                var cell = cellRows[y][x];
+                var glyph = cell[0];
+                var isPlatformCell = platformCells.TryGetValue((x, y), out var platformCell);
+                var connections = isPlatformCell
+                    ? RailOsTrackDirection.Left | RailOsTrackDirection.Right
+                    : RailOsTrackDirection.None;
+                if (!isPlatformCell && !LegacyTrackGlyphCatalog.TryGetDirections(glyph, out connections))
                 {
                     if (!char.IsWhiteSpace(glyph) && !char.IsAsciiLetterOrDigit(glyph) && glyph is not '_' and not '~')
                         unknownGlyphCount++;
                     continue;
                 }
 
+                if (!isPlatformCell && LegacyTrackGlyphCatalog.IsProprietaryTrackGlyph(glyph))
+                    mappedProprietaryGlyphs++;
+                var hasSignal = LegacyTrackGlyphCatalog.HasSignalOverlay(cell) || glyph is '<' or '>' or '[' or ']' or '(' or ')';
+                if (hasSignal)
+                    signalOverlays++;
+                var hasPortal = LegacyTrackGlyphCatalog.HasTunnelPortalOverlay(cell) || glyph == '~';
+                var connectionCount = RailOsTrackCatalog.EachDirection(connections).Count();
+
                 var id = $"legacy:{x},{y}";
                 var node = new TrackNode
                 {
                     Id = id,
                     Position = new(x, y),
-                    Kind = glyph switch { '+' => TrackNodeKind.Crossing, '~' => TrackNodeKind.Portal, _ => TrackNodeKind.Plain },
-                    Direction = glyph switch { '>' or 'v' => TravelDirection.Forward, '<' or '^' => TravelDirection.Reverse, _ => TravelDirection.Both },
-                    Evidence = new("level.txt", $"$.grid[{y}][{x}]", glyph.ToString())
+                    Kind = isPlatformCell && platformCell.IsCentre ? TrackNodeKind.Platform :
+                           hasPortal ? TrackNodeKind.Portal :
+                           hasSignal ? TrackNodeKind.Signal :
+                           connectionCount >= 4 ? TrackNodeKind.Crossing :
+                           connectionCount == 3 ? TrackNodeKind.Switch : TrackNodeKind.Plain,
+                    Name = isPlatformCell && platformCell.IsCentre ? platformCell.Name : null,
+                    Platform = isPlatformCell && platformCell.IsCentre ? platformCell.Platform : null,
+                    Direction = glyph switch { '>' => TravelDirection.Forward, '<' => TravelDirection.Reverse, _ => TravelDirection.Both },
+                    Evidence = new("level.txt", $"$.grid[{y}][{x}]", cell, KnowledgeState.Approximate)
                 };
                 nodes.Add(node);
                 byPosition[(x, y)] = node;
+                connectionsByPosition[(x, y)] = connections;
             }
-        }
-
-        // Inline legacy platform labels such as _a1_ occupy several display
-        // cells. Preserve one explicit platform node at their centre; the
-        // bridge to surrounding track is marked approximate below.
-        var stationNodes = new List<TrackNode>();
-        foreach (var (row, y) in rows.Select((value, index) => (value, index)))
-        foreach (Match match in PlatformToken().Matches(row))
-        {
-            var stationId = match.Groups["id"].Value;
-            if (!stations.TryGetValue(stationId, out var station)) continue;
-            var platform = match.Groups["platform"].Value;
-            var x = match.Index + match.Length / 2;
-            if (byPosition.ContainsKey((x, y))) continue;
-            var node = new TrackNode
-            {
-                Id = $"legacy-platform:{stationId}:{platform}:{x},{y}",
-                Position = new(x, y),
-                Kind = TrackNodeKind.Platform,
-                Name = station.Name,
-                Platform = platform,
-                Direction = TravelDirection.Both,
-                Evidence = new("level.txt", $"$.grid[{y}][{match.Index}]", match.Value,
-                    KnowledgeState.Approximate)
-            };
-            nodes.Add(node);
-            stationNodes.Add(node);
-            byPosition[(x, y)] = node;
         }
 
         var edges = new List<TrackEdge>();
@@ -160,9 +167,9 @@ internal sealed partial class LegacyLevelParser(ReaderLimits limits)
         foreach (var (dx, dy) in offsets)
         {
             if (!byPosition.TryGetValue((node.Position.X + dx, node.Position.Y + dy), out var other)) continue;
-            var sourceGlyph = node.Evidence.SourceObjectId![0];
-            var targetGlyph = other.Evidence.SourceObjectId![0];
-            if (!Allows(sourceGlyph, dx, dy) || !Allows(targetGlyph, -dx, -dy)) continue;
+            var sourceConnections = connectionsByPosition[(node.Position.X, node.Position.Y)];
+            var targetConnections = connectionsByPosition[(other.Position.X, other.Position.Y)];
+            if (!Allows(sourceConnections, dx, dy) || !Allows(targetConnections, -dx, -dy)) continue;
             var geometry = (dx, dy) switch
             {
                 (1, 0) => TrackGeometry.Horizontal,
@@ -181,48 +188,46 @@ internal sealed partial class LegacyLevelParser(ReaderLimits limits)
             });
         }
 
-        foreach (var stationNode in stationNodes)
-        {
-            var candidates = nodes.Where(node => node.Position.Y == stationNode.Position.Y &&
-                    node.Id != stationNode.Id && node.Evidence.SourceObjectId is { Length: > 0 } source &&
-                    SupportedTrackGlyphs.Contains(source[0]))
-                .OrderBy(node => Math.Abs(node.Position.X - stationNode.Position.X))
-                .ThenBy(node => node.Position.X)
-                .Take(2);
-            foreach (var neighbour in candidates)
-            {
-                if (Math.Abs(neighbour.Position.X - stationNode.Position.X) > 8) continue;
-                edges.Add(new()
-                {
-                    Id = $"legacy-platform-edge:{stationNode.Id}:{neighbour.Id}",
-                    FromNodeId = neighbour.Position.X < stationNode.Position.X ? neighbour.Id : stationNode.Id,
-                    ToNodeId = neighbour.Position.X < stationNode.Position.X ? stationNode.Id : neighbour.Id,
-                    Geometry = TrackGeometry.Horizontal,
-                    Direction = TravelDirection.Both,
-                    Evidence = new("level.txt", stationNode.Evidence.SourcePath,
-                        stationNode.Evidence.SourceObjectId, KnowledgeState.Approximate)
-                });
-            }
-        }
-
         if (unknownGlyphCount > 0)
             diagnostics.Add(new(DiagnosticSeverity.Warning, "RR_LEGACY_UNKNOWN_GLYPHS",
                 $"{unknownGlyphCount} non-ASCII legacy grid glyphs were left Unknown; no connectivity was guessed.", "$.grid"));
+        if (mappedProprietaryGlyphs > 0 || signalOverlays > 0)
+            diagnostics.Add(new(DiagnosticSeverity.Info, "RR_LEGACY_TRACK_ALPHABET_MAPPED",
+                $"Mapped {mappedProprietaryGlyphs} proprietary track cells and {signalOverlays} signal overlays " +
+                "using the legacy level.txt connection alphabet.", "$.grid"));
         if (stations.Count > 0)
             diagnostics.Add(new(DiagnosticSeverity.Info, "RR_LEGACY_STATIONS_READ",
                 $"Read {stations.Count} station definitions and mapped inline platform tokens to timing-point candidates.", "$.stations"));
         return (nodes, edges);
     }
 
-    private static bool Allows(char glyph, int dx, int dy) => glyph switch
+    private static string[] TokenizeGridRow(string row)
     {
-        '-' or '<' or '>' => dy == 0,
-        '|' or '^' or 'v' => dx == 0,
-        '~' => dx == 0 || dy == 0,
-        '/' => dx == -dy,
-        '\\' => dx == dy,
-        '+' => dx == 0 || dy == 0,
-        _ => false
+        var starts = StringInfo.ParseCombiningCharacters(row);
+        var cells = new string[starts.Length];
+        for (var index = 0; index < starts.Length; index++)
+        {
+            var start = starts[index];
+            var length = (index + 1 < starts.Length ? starts[index + 1] : row.Length) - start;
+            cells[index] = row.Substring(start, length);
+        }
+        return cells;
+    }
+
+    private static bool Allows(RailOsTrackDirection connections, int dx, int dy) =>
+        connections.HasFlag(ToDirection(dx, dy));
+
+    private static RailOsTrackDirection ToDirection(int dx, int dy) => (dx, dy) switch
+    {
+        (-1, 0) => RailOsTrackDirection.Left,
+        (1, 0) => RailOsTrackDirection.Right,
+        (0, -1) => RailOsTrackDirection.Up,
+        (0, 1) => RailOsTrackDirection.Down,
+        (-1, -1) => RailOsTrackDirection.UpLeft,
+        (1, -1) => RailOsTrackDirection.UpRight,
+        (-1, 1) => RailOsTrackDirection.DownLeft,
+        (1, 1) => RailOsTrackDirection.DownRight,
+        _ => RailOsTrackDirection.None
     };
 
     private static List<TrainService> ParseTimetable(string[] lines, int start,

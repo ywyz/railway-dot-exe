@@ -10,9 +10,14 @@ public sealed record RailOsDevValidation(
     int NamedPlatforms,
     IReadOnlyList<string> Errors);
 
-/// <summary>Independent, bounds-checked mirror of RailOS FileIntegrityCheck for draft .dev files.</summary>
+/// <summary>
+/// Independent, bounds-checked mirror of RailOS FileIntegrityCheck and LinkTrack
+/// adjacency rules for draft .dev files.
+/// </summary>
 public sealed class RailOsDevValidator
 {
+    private const int MaxTopologyErrors = 10_000;
+
     public RailOsDevValidation Validate(string path)
     {
         var errors = new List<string>();
@@ -65,7 +70,8 @@ public sealed class RailOsDevValidator
             if (preferred != 0) throw new InvalidDataException("draft validator currently permits zero preferred directions only");
             while (stream.Position < stream.Length && char.IsWhiteSpace((char)reader.ReadByte())) { }
             if (stream.Position < stream.Length) throw new InvalidDataException("unexpected trailing data");
-            return new(true, activeCount, inactiveCount, namedPlatformCount, errors);
+            ValidateTopology(activeElements, errors);
+            return new(errors.Count == 0, activeCount, inactiveCount, namedPlatformCount, errors);
         }
         catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException or IOException or FormatException)
         {
@@ -79,6 +85,8 @@ public sealed class RailOsDevValidator
         Expect(reader, index, $"active[{index}].index");
         var tag = ReadIntLine(reader, $"active[{index}].speedTag", 0, 159);
         if (tag == 17) throw new InvalidDataException($"active[{index}] uses reserved speed tag 17");
+        if (!RailOsTrackCatalog.TryGetDefinition(tag, out _))
+            throw new InvalidDataException($"active[{index}] uses unknown or non-track speed tag {tag}");
         var x = ReadIntLine(reader, $"active[{index}].x", -1_000_001, 999_999);
         var y = ReadIntLine(reader, $"active[{index}].y", -1_000_001, 999_999);
         if (tag is >= 88 and <= 95)
@@ -86,9 +94,9 @@ public sealed class RailOsDevValidator
             ReadIntLine(reader, $"active[{index}].connectionLink", -1, 3);
             ReadIntLine(reader, $"active[{index}].connection", -1, 999_999);
         }
-        if (tag is >= 7 and <= 14 or >= 28 and <= 43 or >= 68 and <= 75 or >= 132 and <= 139)
+        if (RailOsTrackCatalog.RequiresAttribute(tag))
             ReadIntLine(reader, $"active[{index}].attribute", -1, 5);
-        if (tag is >= 68 and <= 75) ReadIntLine(reader, $"active[{index}].callingOn", 0, 1);
+        if (RailOsTrackCatalog.IsSignal(tag)) ReadIntLine(reader, $"active[{index}].callingOn", 0, 1);
         ReadIntLine(reader, $"active[{index}].length01", -1, 999_999);
         ReadIntLine(reader, $"active[{index}].length23", -1, 999_999);
         ReadIntLine(reader, $"active[{index}].speed01", -1, 999_999);
@@ -108,6 +116,57 @@ public sealed class RailOsDevValidator
                 throw new InvalidDataException($"active[{index}] has a platform marker but no operational location name");
         }
         return new(index, tag, x, y, location, activeName, platform);
+    }
+
+    private static void ValidateTopology(IReadOnlyList<ActiveElement> elements, List<string> errors)
+    {
+        var byCoordinate = elements.ToDictionary(element => (element.X, element.Y));
+        foreach (var element in elements)
+        {
+            if (!RailOsTrackCatalog.TryGetDefinition(element.SpeedTag, out var definition))
+            {
+                AddTopologyError(errors, $"active[{element.Index}] uses unknown speed tag {element.SpeedTag}");
+                continue;
+            }
+
+            foreach (var direction in RailOsTrackCatalog.EachDirection(definition.AdjacentDirections))
+            {
+                var offset = RailOsTrackCatalog.Offset(direction);
+                var neighbourCoordinate = (X: element.X + offset.X, Y: element.Y + offset.Y);
+                if (!byCoordinate.TryGetValue(neighbourCoordinate, out var neighbour))
+                {
+                    AddTopologyError(errors,
+                        $"active[{element.Index}] tag {element.SpeedTag} link {direction} points to missing active coordinate " +
+                        $"({neighbourCoordinate.X},{neighbourCoordinate.Y})");
+                    continue;
+                }
+
+                if (!RailOsTrackCatalog.TryGetDefinition(neighbour.SpeedTag, out var neighbourDefinition))
+                {
+                    AddTopologyError(errors,
+                        $"active[{element.Index}] tag {element.SpeedTag} link {direction} reaches active[{neighbour.Index}] " +
+                        $"with unknown speed tag {neighbour.SpeedTag}");
+                    continue;
+                }
+
+                var reciprocal = RailOsTrackCatalog.Reciprocal(direction);
+                if (!neighbourDefinition.AdjacentDirections.HasFlag(reciprocal))
+                    AddTopologyError(errors,
+                        $"active[{element.Index}] tag {element.SpeedTag} link {direction} reaches active[{neighbour.Index}] " +
+                        $"tag {neighbour.SpeedTag}, which has no reciprocal {reciprocal} link");
+            }
+        }
+    }
+
+    private static void AddTopologyError(List<string> errors, string message)
+    {
+        if (errors.Count < MaxTopologyErrors)
+        {
+            errors.Add(message);
+            return;
+        }
+        if (errors.Count == MaxTopologyErrors)
+            errors.Add($"topology validation stopped after {MaxTopologyErrors} errors");
     }
 
     private static int ValidatePlatformPairs(
