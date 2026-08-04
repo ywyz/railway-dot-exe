@@ -94,6 +94,10 @@ class TMultiplayerPeerForm;
 class TTrain;
 class TTrainDataEntry;
 class API; //forward class declaration instead of including header  added at v2.10.0
+namespace RailOSLocalization
+{
+class TLocalization;
+}
 
 class TInterface : public TForm
 {
@@ -1085,6 +1089,15 @@ public: // AboutForm needs access to these
 
 
 private:
+
+    RailOSLocalization::TLocalization *Localization;
+    UnicodeString SelectedLanguage;
+    TMenuItem *LanguageMenuItem;
+    std::vector<TMenuItem *> LanguageChoices;
+    void InitializeLocalization();
+    void BuildLanguageMenu();
+    void ApplySelectedLanguage();
+    void __fastcall LanguageMenuItemClick(TObject *Sender);
 
     friend FeatureModManager;
 

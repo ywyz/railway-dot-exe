@@ -1,0 +1,18 @@
+{
+  "meta.locale": "en-GB",
+  "meta.name": "English (United Kingdom)",
+  "menu.file": "File",
+  "menu.file.load_railway": "Load railway",
+  "menu.file.save_railway": "Save railway",
+  "menu.file.load_timetable": "Load timetable",
+  "menu.file.load_session": "Load session",
+  "menu.file.exit": "Exit",
+  "menu.mode": "Mode",
+  "menu.edit": "Edit",
+  "menu.information": "Information",
+  "menu.images": "Images",
+  "menu.help": "Help",
+  "menu.help.contents": "Help contents",
+  "menu.help.about": "About RailOS",
+  "menu.language": "Language"
+}

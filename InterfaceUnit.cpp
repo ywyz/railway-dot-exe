@@ -60,6 +60,7 @@
 #include "Utilities.h"
 #include "API.h"        //added at v2.10.0
 #include "MultiplayerPeer.h"
+#include "Localization.h"
 #include <dirent.h>
 #include <Filectrl.hpp> //to check whether directories exist
 
@@ -381,6 +382,9 @@ void __fastcall TInterface::ModGraphicsMenuClick(TObject* Sender) {
 __fastcall TInterface::TInterface(TComponent* Owner) : TForm(Owner)
 {
     // constructor
+    Localization = NULL;
+    SelectedLanguage = L"en-GB";
+    LanguageMenuItem = NULL;
     PeerMultiplayerButton = NULL;
     PeerMultiplayerForm = NULL;
     OperateMultiplayerMenuItem = NULL;
@@ -701,6 +705,10 @@ __fastcall TInterface::TInterface(TComponent* Owner) : TForm(Owner)
             SaveConfigFile(0);  //added at v2.13.1 so always have a config file
 		}
 
+        InitializeLocalization();
+        BuildLanguageMenu();
+        ApplySelectedLanguage();
+
 		Modifier->attach_callback([this](){this->loadGraphicsSet();});
 		Modifier->attach_callback([this](){this->loadSignalAspectGraphics();});
 		Modifier->attach_callback([this](){this->SaveConfigFile(0);});
@@ -896,6 +904,8 @@ __fastcall TInterface::~TInterface()
     {
         // rewrite ConfigFile with signal handedness, background colour, InitialDir values (may be same but no matter) & default track element length & speed limit
         SaveConfigFile(1);   //added at v2.11.0
+        delete Localization;
+        Localization = NULL;
         DeleteFile(TempTTFileName); // added at v2.5.0 to prevent temporary files building up
         SkipFormResizeEvent = true; // added at v2.1.0
         delete NonSigRouteStartMarker;
@@ -928,6 +938,92 @@ __fastcall TInterface::~TInterface()
     }
 }
 ////autocalls FormResize at end
+
+// ---------------------------------------------------------------------------
+
+void TInterface::InitializeLocalization()
+{
+    Localization = new RailOSLocalization::TLocalization();
+    const UnicodeString LocaleDirectory =
+        IncludeTrailingPathDelimiter(ExtractFilePath(Application->ExeName)) +
+        L"Locales";
+    Localization->LoadFromDirectory(LocaleDirectory, SelectedLanguage);
+    SelectedLanguage = Localization->CurrentLocale();
+}
+
+// ---------------------------------------------------------------------------
+
+void TInterface::BuildLanguageMenu()
+{
+    LanguageMenuItem = new TMenuItem(this);
+    LanguageMenuItem->Caption = Localization->Text(L"menu.language");
+
+    const std::vector<RailOSLocalization::TLocaleDescriptor> &Locales =
+        Localization->AvailableLocales();
+    for (unsigned int Index = 0; Index < Locales.size(); ++Index)
+    {
+        TMenuItem *Choice = new TMenuItem(this);
+        Choice->Caption = Locales[Index].DisplayName;
+        Choice->Tag = static_cast<int>(Index);
+        Choice->RadioItem = true;
+        Choice->GroupIndex = 61;
+        Choice->Checked = Locales[Index].LocaleName == SelectedLanguage;
+        Choice->OnClick = LanguageMenuItemClick;
+        LanguageChoices.push_back(Choice);
+        LanguageMenuItem->Add(Choice);
+    }
+    ModeMenu->Add(LanguageMenuItem);
+}
+
+// ---------------------------------------------------------------------------
+
+void TInterface::ApplySelectedLanguage()
+{
+    if (Localization == NULL)
+        return;
+
+    FileMenu->Caption = Localization->Text(L"menu.file");
+    LoadRailwayMenuItem->Caption = Localization->Text(L"menu.file.load_railway");
+    SaveMenuItem->Caption = Localization->Text(L"menu.file.save_railway");
+    LoadTimetableMenuItem->Caption = Localization->Text(L"menu.file.load_timetable");
+    LoadSessionMenuItem->Caption = Localization->Text(L"menu.file.load_session");
+    ExitMenuItem->Caption = Localization->Text(L"menu.file.exit");
+    ModeMenu->Caption = Localization->Text(L"menu.mode");
+    EditMenu->Caption = Localization->Text(L"menu.edit");
+    FloatingInfoMenu->Caption = Localization->Text(L"menu.information");
+    ImageMenu->Caption = Localization->Text(L"menu.images");
+    HelpMenu->Caption = Localization->Text(L"menu.help");
+    OpenHelpMenuItem->Caption = Localization->Text(L"menu.help.contents");
+    AboutMenuItem->Caption = Localization->Text(L"menu.help.about");
+    LanguageMenuItem->Caption = Localization->Text(L"menu.language");
+
+    const std::vector<RailOSLocalization::TLocaleDescriptor> &Locales =
+        Localization->AvailableLocales();
+    for (unsigned int Index = 0;
+         Index < LanguageChoices.size() && Index < Locales.size(); ++Index)
+        LanguageChoices[Index]->Checked =
+            Locales[Index].LocaleName == SelectedLanguage;
+}
+
+// ---------------------------------------------------------------------------
+
+void __fastcall TInterface::LanguageMenuItemClick(TObject *Sender)
+{
+    TMenuItem *Choice = dynamic_cast<TMenuItem *>(Sender);
+    if (Choice == NULL || Choice->Tag < 0)
+        return;
+
+    const std::vector<RailOSLocalization::TLocaleDescriptor> &Locales =
+        Localization->AvailableLocales();
+    const unsigned int Index = static_cast<unsigned int>(Choice->Tag);
+    if (Index >= Locales.size())
+        return;
+
+    Localization->SetLocale(Locales[Index].LocaleName);
+    SelectedLanguage = Localization->CurrentLocale();
+    ApplySelectedLanguage();
+    SaveConfigFile(0);
+}
 
 // ---------------------------------------------------------------------------
 
@@ -19335,6 +19431,10 @@ void TInterface::LoadConfigFile(int Caller, bool FirstLoad, bool &NoConfigFile) 
                         }
                     }
 					AnsiString ConfigValue = ConfigStr.SubString(9, ConfigStr.Length() - 8);
+					if((ConfigStr.SubString(1, 8) == "Locale =") && FirstLoad)
+					{
+						SelectedLanguage = UnicodeString(ConfigValue);
+					}
 					if((ConfigStr.SubString(1, 8) == "GraphicsSet=") && FirstLoad)
 					{
                         //get rid of all spaces & tabs at beginning of text
@@ -19593,6 +19693,7 @@ void TInterface::SaveConfigFile(int Caller)
 		}
 
 		ConfigFile << AnsiString("Signals=") << SignalStr << '\n';
+        ConfigFile << AnsiString("Locale =") << AnsiString(SelectedLanguage) << '\n';
         ConfigFile << AnsiString("BgndCol=") << ColourStr << '\n';
         ConfigFile << AnsiString("RLYLocn=") << AnsiString(LoadRailwayDialog->InitialDir) << '\n';
         ConfigFile << AnsiString("TTBLocn=") << AnsiString(TimetableDialog->InitialDir) << '\n';
