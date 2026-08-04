@@ -1,0 +1,12 @@
+{
+  "fixtureLicense": "CC0-1.0",
+  "profiles": {
+    "COMMUTER": {
+      "entrySpeedKph": 0,
+      "maximumSpeedKph": 120,
+      "massTonnes": 250,
+      "maximumBrakeRate": 25,
+      "powerAtRailKw": 2500
+    }
+  }
+}

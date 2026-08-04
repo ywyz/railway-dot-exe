@@ -51,6 +51,7 @@
 #include "PerfLogUnit.h"
 #include "Utilities.h"
 #include "InterfaceUnit.h"
+#include "CommunityVoice.h"
 
 // ---------------------------------------------------------------------------
 #pragma package(smart_init)
@@ -948,6 +949,14 @@ void TTrain::UpdateTrain(int Caller)
     // check if departure pending & set times unless already set
     if(TrainMode == Timetable)
     {
+        const auto PublishReadyToDepart = [this]()
+        {
+            TVoiceEvent ReadyEvent(veTrainReadyToDepart);
+            ReadyEvent.TrainId = UnicodeString(HeadCode);
+            ReadyEvent.Location = UnicodeString(ActionVectorEntryPtr->LocationName);
+            ReadyEvent.PlannedTime = UnicodeString(Utilities->Format96HHMM(ReleaseTime));
+            RailOSVoice::Publish(ReadyEvent);
+        };
         if(!DepartureTimeSet && RevisedStoppedAtLoc())
         // && !StoppedAtBuffers) - drop this, set times whether or not at buffers
         {
@@ -1100,6 +1109,7 @@ void TTrain::UpdateTrain(int Caller)
                 }
                 TRSTime = ReleaseTime - TDateTime(10.0 / 86400);
                 DepartureTimeSet = true;   //reset ActualArrivalTime, ArrivalMinDwellTime and NonDefaultMinDwellTimeFlag when depart.
+                PublishReadyToDepart();
             }
             else if(ActionVectorEntryPtr->DepartureTime > TDateTime(-1)) //as was, for trains that don't have an arrival time set
             {//if have skipped to a new service then DepartureTime will be set (in above segment when earlier train arrived)
@@ -1118,6 +1128,7 @@ void TTrain::UpdateTrain(int Caller)
                 }
                 TRSTime = ReleaseTime - TDateTime(10.0 / 86400);
                 DepartureTimeSet = true;
+                PublishReadyToDepart();
             }
             else if((ActionVectorEntryPtr->Command == "pas") && TreatPassAsTimeLocDeparture) //new segment at v2.12.0 to treat a pass as a departure
             {//for when skip to a new service at a pass location. As above this also avoids any random delays, and will avoid above segment because
@@ -1136,12 +1147,23 @@ void TTrain::UpdateTrain(int Caller)
                 }
                 TRSTime = ReleaseTime - TDateTime(10.0 / 86400);
                 DepartureTimeSet = true;
+                PublishReadyToDepart();
             }
         }
     }
     if(TrainController->OpTimeToActUpdateCounter == 0)// && TrainController->OpActionPanelVisible) removed last condition so always calc TimeToExit
     {
         OpTimeToAct = CalcTimeToAct(0, TimeToExit, ExitPair); // called after ReleaseTime set
+        if(TrainMode == Timetable && ActionVectorEntryPtr != NULL &&
+           ActionVectorEntryPtr->Command == "pas" && OpTimeToAct >= 0.0 && OpTimeToAct <= 2.0)
+        {
+            TVoiceEvent PassEvent(veTrainApproachingPass);
+            PassEvent.TrainId = UnicodeString(HeadCode);
+            PassEvent.Location = UnicodeString(ActionVectorEntryPtr->LocationName);
+            PassEvent.PlannedTime = UnicodeString(Utilities->Format96HHMM(
+                GetTrainTime(82, ActionVectorEntryPtr->EventTime)));
+            RailOSVoice::Publish(PassEvent);
+        }
 //        this->TimeToExit = TimeToExit;  don't need these as values updated directly
 //        this->ExitPair = ExitPair;
         // calculate every 1 sec (in real time, not timetable time) for all trains
@@ -5321,6 +5343,17 @@ when Straddle == LeadMidLag
     }
     // TempBrakeRate=MinSingle; TempBrakeRate=MaxSingle; TempBrakeRate=MinDouble; TempBrakeRate=MaxDouble;//included to stop warnings from unused declarations in math.hpp
     // TempBrakeRate=MinExtended; TempBrakeRate=MaxExtended; TempBrakeRate=MinComp; TempBrakeRate=MaxComp;//included to stop warnings from unused declarations in math.hpp
+    if(MaxBrakeRate > 0.01 && EntrySpeed > 1.0 && BrakeRate >= (0.9 * MaxBrakeRate))
+    {
+        const TTrackElement &EmergencyLocation = Track->TrackElementAt(1660, TrackVectorPosition);
+        TVoiceEvent EmergencyEvent(veEmergencyBrake);
+        EmergencyEvent.TrainId = UnicodeString(HeadCode);
+        EmergencyEvent.Location = UnicodeString(
+            EmergencyLocation.ActiveTrackElementName != ""
+                ? EmergencyLocation.ActiveTrackElementName
+                : EmergencyLocation.ElementID);
+        RailOSVoice::Publish(EmergencyEvent);
+    }
     Utilities->CallLogPop(707);
 }
 // ---------------------------------------------------------------------------
@@ -6296,6 +6329,77 @@ void TTrain::LogAction(int Caller, AnsiString OwnHeadCode, AnsiString OtherHeadC
     else
     {
         PerfLogForm->PerformanceLog(1, BaseLog);
+    }
+
+    // Publish only after the real action is committed and lateness has been
+    // calculated. This keeps speech a read-only observer of simulation state.
+    TVoiceEventType VoiceType = veEventTypeCount;
+    if(ActionType == Enter)
+    {
+        VoiceType = veTrainEnteredArea;
+    }
+    else if(ActionType == Arrive)
+    {
+        VoiceType = veTrainStoppedAtStation;
+    }
+    else if(ActionType == Depart)
+    {
+        VoiceType = veTrainDeparted;
+    }
+    else if(ActionType == Pass)
+    {
+        VoiceType = veTrainPassing;
+    }
+    else if(ActionType == ChangeDirection || ActionType == SignallerChangeDirection)
+    {
+        VoiceType = veTrainDirectionChange;
+    }
+    if(VoiceType != veEventTypeCount)
+    {
+        TVoiceEvent VoiceEvent(VoiceType);
+        VoiceEvent.TrainId = UnicodeString(OwnHeadCode);
+        VoiceEvent.Location = UnicodeString(LocationName);
+        VoiceEvent.HasDelay = TimePerformance;
+        VoiceEvent.DelayMinutes = IntMinsLate;
+        if(ActionType == Arrive && ArrivalMinDwellTime > 0)
+        {
+            VoiceEvent.StopMinutes = static_cast<int>(ceil(ArrivalMinDwellTime / 60.0));
+        }
+        VoiceEvent.RequiresDirectionChange =
+            ActionType == ChangeDirection || ActionType == SignallerChangeDirection;
+        if(TrainDataEntryPtr != NULL && ActionVectorEntryPtr != NULL &&
+           !TrainDataEntryPtr->ActionVector.empty())
+        {
+            TActionVector &Actions = TrainDataEntryPtr->ActionVector;
+            const int CurrentIndex = static_cast<int>(ActionVectorEntryPtr - &Actions.front());
+            for(int Index = static_cast<int>(Actions.size()) - 1; Index >= 0; --Index)
+            {
+                if(Actions.at(Index).LocationName != "")
+                {
+                    VoiceEvent.Destination = UnicodeString(Actions.at(Index).LocationName);
+                    break;
+                }
+            }
+            for(int Index = CurrentIndex + 1; Index < static_cast<int>(Actions.size()); ++Index)
+            {
+                if(Actions.at(Index).LocationName != "")
+                {
+                    VoiceEvent.NextLocation = UnicodeString(Actions.at(Index).LocationName);
+                    VoiceEvent.NextLocationNonStop = Actions.at(Index).Command == "pas";
+                    break;
+                }
+            }
+        }
+        RailOSVoice::Publish(VoiceEvent);
+    }
+    if(TimePerformance && IntMinsLate > 0)
+    {
+        TVoiceEvent LateEvent(veTrainLate);
+        LateEvent.TrainId = UnicodeString(OwnHeadCode);
+        LateEvent.Location = UnicodeString(LocationName);
+        LateEvent.HasDelay = true;
+        LateEvent.DelayMinutes = IntMinsLate;
+        RailOSVoice::Publish(LateEvent);
     }
     if(Warning)
     {
@@ -10572,6 +10676,30 @@ void TTrainController::LogEvent(AnsiString Str)
 void TTrainController::Operate(int Caller)
 {
     Utilities->CallLog.push_back(Utilities->TimeStamp() + "," + AnsiString(Caller) + ",Operate");
+    const auto PublishApproachingArea = [](const AnsiString &TrainHeadCode,
+                                           const TTrainDataEntry &TrainEntry,
+                                           const TActionVectorEntry &StartEntry,
+                                           const TDateTime &PlannedTime)
+    {
+        const TTrackElement &EntryElement = Track->TrackElementAt(1661, StartEntry.RearStartOrRepeatMins);
+        if(EntryElement.TrackType != Continuation)
+        {
+            return;
+        }
+        TVoiceEvent Event(veTrainApproachingArea);
+        Event.TrainId = UnicodeString(TrainHeadCode);
+        Event.Location = UnicodeString(EntryElement.ElementID);
+        Event.PlannedTime = UnicodeString(Utilities->Format96HHMM(PlannedTime));
+        for(int Index = static_cast<int>(TrainEntry.ActionVector.size()) - 1; Index >= 0; --Index)
+        {
+            if(TrainEntry.ActionVector.at(Index).LocationName != "")
+            {
+                Event.Destination = UnicodeString(TrainEntry.ActionVector.at(Index).LocationName);
+                break;
+            }
+        }
+        RailOSVoice::Publish(Event);
+    };
     bool ClockState = Utilities->Clock2Stopped;
     Utilities->Clock2Stopped = true;
     // new section dealing with Snt & Snt-sh additions
@@ -10621,6 +10749,11 @@ void TTrainController::Operate(int Caller)
                         break; // all the rest will also be greater
                     }
                     AnsiString TrainHeadCode = GetRepeatHeadCode(22, TDEntry.HeadCode, y, IncrementalDigits);
+                    PublishApproachingArea(
+                        TrainHeadCode,
+                        TDEntry,
+                        AVEntry0,
+                        GetRepeatTime(2, AVEntry0.EventTime, y, IncrementalMinutes));
                     if(AddTrain(2, AVEntry0.RearStartOrRepeatMins, AVEntry0.FrontStartOrRepeatDigits, TrainHeadCode, TDEntry.StartSpeed, TDEntry.Mass,
                                 TDEntry.MaxRunningSpeed, TDEntry.MaxBrakeRate, TDEntry.PowerAtRail, "Timetable", &TDEntry, y, IncrementalMinutes, IncrementalDigits,
                                 TDEntry.SignallerSpeed, AVEntry0.SignallerControl, EventType))
@@ -17567,7 +17700,14 @@ void TTrainController::SecondPassMessage(bool GiveMessages, AnsiString Message)
     {
         return;
     }
-    ShowMessage(Message);
+    if(Interface != NULL)
+    {
+        Interface->ShowLocalizedMessage(L"error.timetable.validation_failed");
+    }
+    else
+    {
+        ShowMessage(Message);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -17636,6 +17776,33 @@ void TTrainController::LogActionError(int Caller, AnsiString HeadCode, AnsiStrin
 // FailTrainInFront   06:00:10: WARNING: 2F43 can't depart because there is a train in front at Essex Road // added at v2.19.1
 
 {
+    TVoiceEvent VoiceEvent;
+    bool PublishVoiceEvent = true;
+    if(ActionEventType == FailSPAD)
+    {
+        VoiceEvent = TVoiceEvent(veSignalPassedAtDanger);
+    }
+    else if(ActionEventType == FailDerailed)
+    {
+        VoiceEvent = TVoiceEvent(veDerailment);
+    }
+    else if(ActionEventType == FailCrashed || ActionEventType == FailBufferCrash ||
+            ActionEventType == FailLevelCrossingCrash)
+    {
+        VoiceEvent = TVoiceEvent(veCollision);
+    }
+    else
+    {
+        PublishVoiceEvent = false;
+    }
+    if(PublishVoiceEvent)
+    {
+        VoiceEvent.TrainId = UnicodeString(HeadCode);
+        VoiceEvent.Location = UnicodeString(LocationID);
+        VoiceEvent.Detail = UnicodeString(OtherHeadCode);
+        RailOSVoice::Publish(VoiceEvent);
+    }
+
     Utilities->CallLog.push_back(Utilities->TimeStamp() + "," + AnsiString(Caller) + ",LogActionError," + HeadCode + "," + OtherHeadCode + "," +
                                  AnsiString(ActionEventType) + "," + LocationID);
     AnsiString BaseLog = "", Prefix = "", ErrorLog = "", WarningStr = "";

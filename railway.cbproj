@@ -18,6 +18,9 @@
         <Base_Win32>true</Base_Win32>
         <CfgParent>Base</CfgParent>
         <Base>true</Base>
+        <BCC_UseClassicCompiler>false</BCC_UseClassicCompiler>
+        <BCC_LanguageStandard>c++17</BCC_LanguageStandard>
+        <SysIncludePath>$(BDS)\include;$(BDS)\include\dinkumware64;$(BDS)\include\windows\crtl;$(BDS)\include\windows\rtl;$(BDS)\include\windows\vcl;$(BDS)\include\windows\sdk;$(SysIncludePath)</SysIncludePath>
     </PropertyGroup>
     <PropertyGroup Condition="('$(Platform)'=='Win64' and '$(Base)'=='true') or '$(Base_Win64)'!=''">
         <Base_Win64>true</Base_Win64>
@@ -99,6 +102,7 @@
         <FeatureFilesAdded>false</FeatureFilesAdded>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Base_Win32)'!=''">
+        <ILINK_LibraryPath>$(BDS)\lib\win32c\release;$(BDS)\lib\win32c\release\psdk;$(ILINK_LibraryPath)</ILINK_LibraryPath>
         <PackageImports>appanalytics;bcbsmp;bindcomp;bindcompfmx;bindcompvcl;bindengine;dbrtl;dsnap;fmx;fmxase;fmxdae;fmxobj;IndyCore;IndyProtocols;IndySystem;rtl;svn;tethering;vcl;vclactnband;vcldb;vcldsnap;vclimg;VclSmp;vcltouch;vclwinx;vclx;xmlrtl;$(PackageImports)</PackageImports>
         <IncludePath>$(BDSINCLUDE)\windows\vcl;$(IncludePath)</IncludePath>
         <DCC_Namespace>Winapi;System.Win;Data.Win;Datasnap.Win;Web.Win;Soap.Win;Xml.Win;Bde;$(DCC_Namespace)</DCC_Namespace>
@@ -230,6 +234,22 @@
             <FormType>dfm</FormType>
             <DependentOn>InterfaceUnit.h</DependentOn>
             <BuildOrder>6</BuildOrder>
+        </CppCompile>
+        <CppCompile Include="Localization.cpp">
+            <DependentOn>Localization.h</DependentOn>
+            <BuildOrder>18</BuildOrder>
+        </CppCompile>
+        <CppCompile Include="CommunityVoice.cpp">
+            <DependentOn>CommunityVoice.h</DependentOn>
+            <BuildOrder>19</BuildOrder>
+        </CppCompile>
+        <CppCompile Include="VoiceEvent.cpp">
+            <DependentOn>VoiceEvent.h</DependentOn>
+            <BuildOrder>20</BuildOrder>
+        </CppCompile>
+        <CppCompile Include="VoiceService.cpp">
+            <DependentOn>VoiceService.h</DependentOn>
+            <BuildOrder>21</BuildOrder>
         </CppCompile>
         <CppCompile Include="Modding.cpp">
             <DependentOn>Modding.h</DependentOn>

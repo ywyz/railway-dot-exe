@@ -47,12 +47,46 @@
 #include "PerfLogUnit.h"
 #include "Utilities.h"
 #include "InterfaceUnit.h"
+#include "Localization.h"
 
 #pragma package(smart_init)
 // ---------------------------------------------------------------------------
 
 TTrack *Track;
 TAllRoutes *AllRoutes;
+
+namespace
+{
+void ShowLocalizedTrackMessage(const UnicodeString &Key,
+                               const UnicodeString &EnglishFallback,
+                               UINT Flags = MB_OK | MB_ICONWARNING)
+{
+    if(Interface != NULL)
+    {
+        Interface->ShowLocalizedMessage(Key, Flags);
+    }
+    else
+    {
+        ::MessageBoxW(NULL, EnglishFallback.c_str(), L"Railway", Flags);
+    }
+}
+
+void ShowLocalizedTrackMessage(
+    const UnicodeString &Key,
+    const std::vector<RailOSLocalization::TFormatArgument> &Arguments,
+    const UnicodeString &EnglishFallback,
+    UINT Flags = MB_OK | MB_ICONWARNING)
+{
+    if(Interface != NULL)
+    {
+        Interface->ShowLocalizedMessage(Key, Arguments, Flags);
+    }
+    else
+    {
+        ::MessageBoxW(NULL, EnglishFallback.c_str(), L"Railway", Flags);
+    }
+}
+}
 
 // ---------------------------------------------------------------------------
 
@@ -2733,7 +2767,9 @@ bool TTrack::TryToConnectTrack(int Caller, bool &LocError, int &HLoc, int &VLoc,
     {
         if(GiveMessages)
         {
-            ShowMessage("Gaps must be set before track can be validated");
+            ShowLocalizedTrackMessage(
+                L"message.track.validation.gaps_required",
+                L"Gaps must be set before track can be validated");
         }
         Utilities->CallLogPop(1135);
         return(false);
@@ -2771,7 +2807,10 @@ bool TTrack::TryToConnectTrack(int Caller, bool &LocError, int &HLoc, int &VLoc,
 // here if pre-check successful
     if(!RepositionAndMapTrack(0))
     {
-        ShowMessage("Error in RepositionAndMapTrack during TryToConnectTrack.  Railway file is corrupt, further use may cause a system crash");
+        ShowLocalizedTrackMessage(
+            L"error.track.validation.corrupt_reposition",
+            L"Error in RepositionAndMapTrack during TryToConnectTrack. Railway file is corrupt; further use may cause a system crash.",
+            MB_OK | MB_ICONERROR);
         Utilities->CallLogPop(1138);
         return(false);
     }
@@ -2876,11 +2915,25 @@ bool TTrack::TryToConnectTrack(int Caller, bool &LocError, int &HLoc, int &VLoc,
             {
                 if(NoPlatsList.size() > 1)
                 {
-                    ShowMessage("Please note: the following locations have no platforms, trains won't be able to stop or pass there:-\n\n" + NoPlatsAnsiList + "\nThis message will not be shown again.");
+                    ShowLocalizedTrackMessage(
+                        L"message.track.validation.locations_without_platforms_plural",
+                        std::vector<RailOSLocalization::TFormatArgument>{
+                            RailOSLocalization::TFormatArgument(
+                                L"locations", UnicodeString(NoPlatsAnsiList))},
+                        L"Please note: the following locations have no platforms, trains won't be able to stop or pass there:-\n\n" +
+                            UnicodeString(NoPlatsAnsiList) +
+                            L"\nThis message will not be shown again.");
                 }
                 else
                 {
-                    ShowMessage("Please note: the following location has no platforms, trains won't be able to stop or pass there:-\n\n" + NoPlatsAnsiList + "\nThis message will not be shown again.");
+                    ShowLocalizedTrackMessage(
+                        L"message.track.validation.locations_without_platforms_singular",
+                        std::vector<RailOSLocalization::TFormatArgument>{
+                            RailOSLocalization::TFormatArgument(
+                                L"locations", UnicodeString(NoPlatsAnsiList))},
+                        L"Please note: the following location has no platforms, trains won't be able to stop or pass there:-\n\n" +
+                            UnicodeString(NoPlatsAnsiList) +
+                            L"\nThis message will not be shown again.");
                 }
                 Utilities->NoPlatsMessageSent = true;
             }
@@ -5385,7 +5438,9 @@ bool TTrack::LinkTrack(int Caller, bool &LocError, int &HLoc, int &VLoc, bool Fi
             int VecPos = GetVectorPositionFromTrackMap(14, NewHLoc, NewVLoc, ConnectionFoundFlag);
             if((TrackElementAt(1151, x).TrackType == Continuation) && (y == 0) && ConnectionFoundFlag)
             {
-                ShowMessage("Can't have a track element adjacent to a continuation exit");
+                ShowLocalizedTrackMessage(
+                    L"error.track.validation.adjacent_continuation_exit",
+                    L"Can't have a track element adjacent to a continuation exit");
                 HLoc = TrackElementAt(1152, x).HLoc;
                 VLoc = TrackElementAt(1153, x).VLoc;
                 LocError = true;
@@ -5416,21 +5471,27 @@ bool TTrack::LinkTrack(int Caller, bool &LocError, int &HLoc, int &VLoc, bool Fi
                 if(ExitSignal && IsLCAtHV(50, TrackElementAt(1158, VecPos).HLoc, TrackElementAt(1350, VecPos).VLoc))
                 {
                     // new in v2.4.0 - Krizar (Kristian Zarebski) found this error
-                    ShowMessage("Can't have an exit signal next to a level crossing - it can cause the train to foul the crossing in some circumstances");
+                    ShowLocalizedTrackMessage(
+                        L"error.track.validation.exit_signal_level_crossing",
+                        L"Can't have an exit signal next to a level crossing - it can cause the train to foul the crossing in some circumstances");
                     // otherwise when single route element removed in front of train the LC will start to close and the train will crash
                     TrackElementPositionsOK = false;
                 }
                 else if(((TrackElementAt(1159, x).TrackType == Points) || (TrackElementAt(1160, x).TrackType == SignalPost) || (TrackElementAt(1161, x).TrackType == Crossover))
                         && (TrackElementAt(1162, VecPos).TrackType == Buffers))
                 {
-                    ShowMessage("Can't have points, crossover or signal next to buffers - need room for a train without fouling");
+                    ShowLocalizedTrackMessage(
+                        L"error.track.validation.complex_element_buffers",
+                        L"Can't have points, crossover or signal next to buffers - need room for a train without fouling");
                     // need room for a train (2 elements) without fouling points or signals
                     TrackElementPositionsOK = false;
                 }
                 else if(((TrackElementAt(1163, x).TrackType == Points) || (TrackElementAt(1164, x).TrackType == SignalPost) || (TrackElementAt(1165, x).TrackType == Crossover) ||
                          (TrackElementAt(1166, x).TrackType == Bridge)) && (TrackElementAt(1167, VecPos).TrackType == Continuation))
                 {
-                    ShowMessage("Can't have points, crossover, bridge or signal next to a continuation - it can cause route setting problems");
+                    ShowLocalizedTrackMessage(
+                        L"error.track.validation.complex_element_continuation",
+                        L"Can't have points, crossover, bridge or signal next to a continuation - it can cause route setting problems");
                     // route setting won't allow an end of route selection adjacent to an existing route, which would happen
                     // if continuation next to a signal; also none of these can be a named location, and a continuation can
                     // be named but needs the adjacent element named too
@@ -5439,7 +5500,9 @@ bool TTrack::LinkTrack(int Caller, bool &LocError, int &HLoc, int &VLoc, bool Fi
                 else if((TrackElementAt(1168, x).TrackType == SignalPost) && (TrackElementAt(1169, VecPos).TrackType == SignalPost) &&
                         (TrackElementAt(1170, x).SpeedTag == TrackElementAt(1171, VecPos).SpeedTag))
                 {
-                    ShowMessage("Can't have two same-direction signals adjacent to each other as there is no room for a train between them");
+                    ShowLocalizedTrackMessage(
+                        L"error.track.validation.adjacent_same_direction_signals",
+                        L"Can't have two same-direction signals adjacent to each other as there is no room for a train between them");
                     // can't join a route to an existing route where the second signal is in an existing route and the first signal is
                     // selected - appears as trying to select a signal that is not the next in line from the starting signal
                     TrackElementPositionsOK = false;
@@ -5447,14 +5510,18 @@ bool TTrack::LinkTrack(int Caller, bool &LocError, int &HLoc, int &VLoc, bool Fi
 //removed at v2.15.0 as now have a warning for bridge either side of a signal, see below
 /*                else if((TrackElementAt(1172, x).Config[y] == Signal) && (TrackElementAt(1173, VecPos).TrackType == Bridge) && !Utilities->OverrideAndHideSignalBridgeMessage)
                 {
-                    ShowMessage("Bridge next to a signal - routes can't be truncated to this or other such signals.\n\nThis restriction can be removed or reinstated by pressing\nCTRL ALT 5.  When removed this message will not be shown again.");
+                    ShowLocalizedTrackMessage(
+                        L"error.track.validation.bridge_signal",
+                        L"Bridge next to a signal - routes can't be truncated to this or other such signals.\n\nThis restriction can be removed or reinstated by pressing\nCTRL ALT 5. When removed this message will not be shown again.");
                     // can't join a route to an existing route where the second signal is in an existing route and the first signal is
                     // selected - appears as trying to select a signal that is not the next in line from the starting signal
                     TrackElementPositionsOK = false;
                 }*/
                 else if((TrackElementAt(1564, x).TrackType == SignalPost) && (TrackElementAt(1565, VecPos).TrackType == Bridge) && !Utilities->OverrideAndHideSignalBridgeMessage) //added at v2.15.0
                 {
-                    ShowMessage("Bridge next to a signal - routes can't be truncated to this or other such signals.\n\nThis restriction can be removed or reinstated by pressing\nCTRL ALT 5.  When removed this message will not be shown again.");
+                    ShowLocalizedTrackMessage(
+                        L"error.track.validation.bridge_signal",
+                        L"Bridge next to a signal - routes can't be truncated to this or other such signals.\n\nThis restriction can be removed or reinstated by pressing\nCTRL ALT 5. When removed this message will not be shown again.");
                     // can't join a route to an existing route where the second signal is in an existing route and the first signal is
                     // selected - appears as trying to select a signal that is not the next in line from the starting signal
                     TrackElementPositionsOK = false;
@@ -5462,7 +5529,9 @@ bool TTrack::LinkTrack(int Caller, bool &LocError, int &HLoc, int &VLoc, bool Fi
                 else if(IsLCAtHV(45, TrackElementAt(1174, x).HLoc, TrackElementAt(1175, x).VLoc) && IsLCAtHV(46, TrackElementAt(1176, VecPos).HLoc, TrackElementAt(1177, VecPos).VLoc))
                 // true if a level crossing is present at both x and VecPos - can't have two adjacent level crossings on the same track
                 {
-                    ShowMessage("Can't have two level crossings adjacent to each other on the same track");
+                    ShowLocalizedTrackMessage(
+                        L"error.track.validation.adjacent_level_crossings",
+                        L"Can't have two level crossings adjacent to each other on the same track");
                     TrackElementPositionsOK = false;
                 }
                 // if failed then set the invert values for the offending element
@@ -9336,7 +9405,14 @@ bool TTrack::DuplicatedLocationName(int Caller, bool GiveMessage)
         {
             if(GiveMessage)
             {
-                ShowMessage("Please note that more than one instance of " + NameBeingChecked + " was found.  Location names must be unique before the railway can be saved as a .rly file");
+                ShowLocalizedTrackMessage(
+                    L"error.track.location_name.duplicate",
+                    std::vector<RailOSLocalization::TFormatArgument>{
+                        RailOSLocalization::TFormatArgument(
+                            L"location", UnicodeString(NameBeingChecked))},
+                    L"Please note that more than one instance of " +
+                        UnicodeString(NameBeingChecked) +
+                        L" was found. Location names must be unique before the railway can be saved as a .rly file");
             }
             Utilities->CallLogPop(2255);
             return(true);
@@ -9352,7 +9428,14 @@ bool TTrack::DuplicatedLocationName(int Caller, bool GiveMessage)
             {
                 if(GiveMessage)
                 {
-                    ShowMessage("Please note that more than one instance of " + NameBeingChecked + " was found.  Location names must be unique before the railway can be saved as a .rly file");
+                    ShowLocalizedTrackMessage(
+                        L"error.track.location_name.duplicate",
+                        std::vector<RailOSLocalization::TFormatArgument>{
+                            RailOSLocalization::TFormatArgument(
+                                L"location", UnicodeString(NameBeingChecked))},
+                        L"Please note that more than one instance of " +
+                            UnicodeString(NameBeingChecked) +
+                            L" was found. Location names must be unique before the railway can be saved as a .rly file");
                 }
                 Utilities->CallLogPop(2256);
                 return(true);
