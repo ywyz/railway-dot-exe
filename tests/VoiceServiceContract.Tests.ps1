@@ -41,6 +41,15 @@ foreach ($token in $requiredServiceTokens) {
     }
 }
 
+# Enqueue/Preview have a lock-free shutdown fast path for responsiveness, but
+# must recheck under the queue lock to close the Stop() race window.
+$shutdownRechecks = [regex]::Matches(
+    $serviceSource,
+    'EnterCriticalSection\(&State->Lock\);\s*(?://[^\r\n]*\r?\n\s*)*if\(InterlockedCompareExchange\(&State->Stopping, 0, 0\) != 0\)')
+if ($shutdownRechecks.Count -lt 2) {
+    throw 'Enqueue and Preview must recheck shutdown while holding the queue lock.'
+}
+
 if (($serviceSource + $eventSource) -match 'https?://|Edge\s*TTS|C:\\Windows\\Media') {
     throw 'Voice core must not use online TTS or hard-coded system media.'
 }

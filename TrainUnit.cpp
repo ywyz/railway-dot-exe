@@ -52,11 +52,26 @@
 #include "Utilities.h"
 #include "InterfaceUnit.h"
 #include "CommunityVoice.h"
+#include "Localization.h"
 
 // ---------------------------------------------------------------------------
 #pragma package(smart_init)
 
 TTrainController *TrainController;
+
+namespace
+{
+UnicodeString LocalizedTrainStatus(
+    const UnicodeString &Key,
+    const std::vector<RailOSLocalization::TFormatArgument> &Arguments,
+    const UnicodeString &EnglishFallback)
+{
+    return Interface != NULL
+        ? Interface->LocalizedFormat(Key, Arguments, EnglishFallback)
+        : EnglishFallback;
+}
+
+}
 
 // ---------------------------------------------------------------------------
 
@@ -1080,8 +1095,17 @@ void TTrain::UpdateTrain(int Caller)
                                 ActionVectorEntryPtr->LocationName + " by 1 minute");
                         PerfLogForm->PerformanceLog(18, Utilities->Format96HHMMSS(TrainController->TTClockTime) + " WARNING: " + HeadCode + " delayed at " +
                                 ActionVectorEntryPtr->LocationName + " by 1 minute because of a minor technical issue");
-                        TrainController->StopTTClockMessage(140, HeadCode + " delayed at " +
-                                ActionVectorEntryPtr->LocationName + " by 1 minute because of a minor technical issue");
+                        TrainController->StopTTClockUnicodeMessage(140,
+                            LocalizedTrainStatus(
+                                L"message.train.delay_one_minute",
+                                std::vector<RailOSLocalization::TFormatArgument>{
+                                    RailOSLocalization::TFormatArgument(
+                                        L"trainId", UnicodeString(HeadCode)),
+                                    RailOSLocalization::TFormatArgument(
+                                        L"location", UnicodeString(ActionVectorEntryPtr->LocationName))},
+                                UnicodeString(HeadCode) + L" delayed at " +
+                                    UnicodeString(ActionVectorEntryPtr->LocationName) +
+                                    L" by 1 minute because of a minor technical issue"));
                     }
                     else
                     {
@@ -1094,16 +1118,38 @@ void TTrain::UpdateTrain(int Caller)
                             PerfLogForm->PerformanceLog(19, Utilities->Format96HHMMSS(TrainController->TTClockTime) + " WARNING: " +
                                     HeadCode + " delayed at " + ActionVectorEntryPtr->LocationName + " by " + AnsiString(int(NewDelay)) +
                                     " minutes because " + Reason);
-                            TrainController->StopTTClockMessage(141, HeadCode + " delayed at " + ActionVectorEntryPtr->LocationName + " by " + AnsiString(int(NewDelay)) +
-                                    " minutes because " + Reason);
+                            TrainController->StopTTClockUnicodeMessage(141,
+                                LocalizedTrainStatus(
+                                    L"message.train.delay_minutes",
+                                    std::vector<RailOSLocalization::TFormatArgument>{
+                                        RailOSLocalization::TFormatArgument(
+                                            L"trainId", UnicodeString(HeadCode)),
+                                        RailOSLocalization::TFormatArgument(
+                                            L"location", UnicodeString(ActionVectorEntryPtr->LocationName)),
+                                        RailOSLocalization::TFormatArgument(
+                                            L"delayMinutes", IntToStr(int(NewDelay)))},
+                                    UnicodeString(HeadCode) + L" delayed at " +
+                                        UnicodeString(ActionVectorEntryPtr->LocationName) + L" by " +
+                                        IntToStr(int(NewDelay)) + L" minutes"));
                         }
                         else
                         {
                             PerfLogForm->PerformanceLog(20, Utilities->Format96HHMMSS(TrainController->TTClockTime) + " WARNING: " +
                                     HeadCode + " delayed at " + ActionVectorEntryPtr->LocationName + " by " + AnsiString(int(NewDelay)) +
                                     " minutes because of a minor problem");
-                            TrainController->StopTTClockMessage(142, HeadCode + " delayed at " + ActionVectorEntryPtr->LocationName + " by " + AnsiString(int(NewDelay)) +
-                                    " minutes because of a minor problem");
+                            TrainController->StopTTClockUnicodeMessage(142,
+                                LocalizedTrainStatus(
+                                    L"message.train.delay_minutes",
+                                    std::vector<RailOSLocalization::TFormatArgument>{
+                                        RailOSLocalization::TFormatArgument(
+                                            L"trainId", UnicodeString(HeadCode)),
+                                        RailOSLocalization::TFormatArgument(
+                                            L"location", UnicodeString(ActionVectorEntryPtr->LocationName)),
+                                        RailOSLocalization::TFormatArgument(
+                                            L"delayMinutes", IntToStr(int(NewDelay)))},
+                                    UnicodeString(HeadCode) + L" delayed at " +
+                                        UnicodeString(ActionVectorEntryPtr->LocationName) + L" by " +
+                                        IntToStr(int(NewDelay)) + L" minutes"));
                         }
                     }
                 }
@@ -2099,7 +2145,7 @@ Utilities->Pause(2000);
                         TE.Failed = true;
                         Display->WarningLog(19, Utilities->Format96HHMMSS(TrainController->TTClockTime) + ": Signal failed at " + TE.ElementID);
                         PerfLogForm->PerformanceLog(42, Utilities->Format96HHMMSS(TrainController->TTClockTime) + " WARNING: Signal failed at " + TE.ElementID);
-                        TrainController->StopTTClockMessage(129, "Signal at " + TE.ElementID +
+                        TrainController->StopTTClockUnicodeMessage(129, "Signal at " + TE.ElementID +
                             " failed when changing aspect.\nTrains can only pass under signaller control.");
                         AllRoutes->RebuildRailwayFlag = true; //force ClearandRebuildRailway at next clock tick
                         LastSigPassedFailed = true;
@@ -3088,7 +3134,7 @@ void TTrain::SetHeadCodeGraphics(int Caller, AnsiString Code)
     Utilities->CallLog.push_back(Utilities->TimeStamp() + "," + AnsiString(Caller) + ",SetHeadCodeGraphics," + HeadCode);
     if(Code.Length() != 4)
     {
-        TrainController->StopTTClockMessage(62, "Headcode Incorrect length");
+        TrainController->StopTTClockUnicodeMessage(62, "Headcode Incorrect length");
     }
     for(int x = 1; x < 5; x++) // AnsiString indices start at 1
     {
@@ -4250,7 +4296,7 @@ void TTrain::PlotTrainWithNewBackgroundColour(int Caller, TColor NewBackgroundCo
     BuildWholeHeadCodeGraphic(HeadCode, HeadCodeLabelPtr, NewBackgroundColour);
     if(ColourError2)
     {
-        TrainController->StopTTClockMessage(63, "ERROR:  Colour depth insufficient to display train colours properly.  Please ensure that the 'safe' (web) palette of "
+        TrainController->StopTTClockUnicodeMessage(63, "ERROR:  Colour depth insufficient to display train colours properly.  Please ensure that the 'safe' (web) palette of "
             "256 colours can be displayed");
     }
     // NB need a separate 'for' loop since the plot order can be different from the graphic order depending on the direction
@@ -6502,7 +6548,16 @@ void TTrain::TrainHasFailed(int Caller)
     {
         LocName = Track->TrackElementAt(975, MidElement).ElementID;
     }
-    TrainController->StopTTClockMessage(81, HeadCode + " has suffered an onboard power failure at " + LocName);
+    TrainController->StopTTClockUnicodeMessage(81,
+        LocalizedTrainStatus(
+            L"message.train.power_failure",
+            std::vector<RailOSLocalization::TFormatArgument>{
+                RailOSLocalization::TFormatArgument(
+                    L"trainId", UnicodeString(HeadCode)),
+                RailOSLocalization::TFormatArgument(
+                    L"location", UnicodeString(LocName))},
+            UnicodeString(HeadCode) + L" has suffered an onboard power failure at " +
+                UnicodeString(LocName)));
     TrainFailed = true;
     TrainFailurePending = false;
     CallingOnFlag = false;  //added at v2.10.0
@@ -6547,7 +6602,7 @@ void TTrain::FrontTrainSplit(int Caller) //Major rewrite at v2.18.0 using new Th
     {
         if(!ZeroPowerNoFrontSplitMessage)
         {
-            TrainController->StopTTClockMessage(82, HeadCode + ": A train without power can't split");
+            TrainController->StopTTClockUnicodeMessage(82, HeadCode + ": A train without power can't split");
         }
         ZeroPowerNoFrontSplitMessage = true;
         Utilities->CallLogPop(2137);
@@ -6579,7 +6634,17 @@ void TTrain::FrontTrainSplit(int Caller) //Major rewrite at v2.18.0 using new Th
         {
             if(TrainDataEntryPtr->TrainOperatingDataVector.at(RepeatNumber).EventReported != FailLocTooShort)
             {
-                TrainController->StopTTClockMessage(151, HeadCode + " failed to split - location too short at " + LocationName + ", reposition train if possible.");
+                TrainController->StopTTClockUnicodeMessage(151,
+                    LocalizedTrainStatus(
+                        L"error.train.split.location_too_short",
+                        std::vector<RailOSLocalization::TFormatArgument>{
+                            RailOSLocalization::TFormatArgument(
+                                L"trainId", UnicodeString(HeadCode)),
+                            RailOSLocalization::TFormatArgument(
+                                L"location", UnicodeString(LocationName))},
+                        UnicodeString(HeadCode) +
+                            L" failed to split because the location is too short at " +
+                            UnicodeString(LocationName)));
                 TrainController->LogActionError(6, HeadCode, "", FailLocTooShort, LocationName);
                 TrainDataEntryPtr->TrainOperatingDataVector.at(RepeatNumber).EventReported = FailLocTooShort;
             }
@@ -6709,7 +6774,7 @@ void TTrain::RearTrainSplit(int Caller) //Major rewrite at v2.18.0 using new Thi
     {
         if(!ZeroPowerNoRearSplitMessage)
         {
-            TrainController->StopTTClockMessage(176, HeadCode + ": A train without power can't split");
+            TrainController->StopTTClockUnicodeMessage(176, HeadCode + ": A train without power can't split");
         }
         ZeroPowerNoRearSplitMessage = true;
         Utilities->CallLogPop(2685);
@@ -6740,7 +6805,17 @@ void TTrain::RearTrainSplit(int Caller) //Major rewrite at v2.18.0 using new Thi
         {
             if(TrainDataEntryPtr->TrainOperatingDataVector.at(RepeatNumber).EventReported != FailLocTooShort)
             {
-                TrainController->StopTTClockMessage(177, HeadCode + " failed to split - location too short at " + LocationName + ", reposition train if possible.");
+                TrainController->StopTTClockUnicodeMessage(177,
+                    LocalizedTrainStatus(
+                        L"error.train.split.location_too_short",
+                        std::vector<RailOSLocalization::TFormatArgument>{
+                            RailOSLocalization::TFormatArgument(
+                                L"trainId", UnicodeString(HeadCode)),
+                            RailOSLocalization::TFormatArgument(
+                                L"location", UnicodeString(LocationName))},
+                        UnicodeString(HeadCode) +
+                            L" failed to split because the location is too short at " +
+                            UnicodeString(LocationName)));
                 TrainController->LogActionError(66, HeadCode, "", FailLocTooShort, LocationName);
                 TrainDataEntryPtr->TrainOperatingDataVector.at(RepeatNumber).EventReported = FailLocTooShort;
             }
@@ -6867,7 +6942,14 @@ void TTrain::FinishJoin(int Caller) //this just sends appropriate messages, the 
     {
         if(!FailedTrainNoFinishJoinMessage)
         {
-            TrainController->StopTTClockMessage(84, HeadCode + ": A failed train can't join another under timetable control");
+            TrainController->StopTTClockUnicodeMessage(84,
+                LocalizedTrainStatus(
+                    L"error.train.failed_cannot_join",
+                    std::vector<RailOSLocalization::TFormatArgument>{
+                        RailOSLocalization::TFormatArgument(
+                            L"trainId", UnicodeString(HeadCode))},
+                    UnicodeString(HeadCode) +
+                        L": A failed train cannot join another under timetable control"));
         }
         FailedTrainNoFinishJoinMessage = true;
         Utilities->CallLogPop(2139);
@@ -6919,7 +7001,7 @@ void TTrain::JoinedBy(int Caller)
     {
         if(!ZeroPowerNoJoinedByMessage)
         {
-            TrainController->StopTTClockMessage(85, HeadCode + ": A train without power can't be joined by another under timetable control");
+            TrainController->StopTTClockUnicodeMessage(85, HeadCode + ": A train without power can't be joined by another under timetable control");
         }
         ZeroPowerNoJoinedByMessage = true;
         Utilities->CallLogPop(2140);
@@ -7009,7 +7091,7 @@ void TTrain::ChangeTrainDirection(int Caller, bool NoLogFlag)
     {
         if(!ZeroPowerNoCDTMessage)
         {
-            TrainController->StopTTClockMessage(86, HeadCode + ": A train without power can't change direction under timetable control");
+            TrainController->StopTTClockUnicodeMessage(86, HeadCode + ": A train without power can't change direction under timetable control");
         }
         ZeroPowerNoCDTMessage = true;
         Utilities->CallLogPop(2141);
@@ -7094,7 +7176,7 @@ void TTrain::NewTrainService(int Caller, bool NoLogFlag) //, bool NoLogFlag adde
     {
         if(!ZeroPowerNoNewServiceMessage)
         {
-            TrainController->StopTTClockMessage(87, HeadCode + ": A train without power can't form a new service");
+            TrainController->StopTTClockUnicodeMessage(87, HeadCode + ": A train without power can't form a new service");
         }
         ZeroPowerNoNewServiceMessage = true;
         Utilities->CallLogPop(2142);
@@ -7445,7 +7527,7 @@ void TTrain::NewShuttleFromNonRepeatService(int Caller, bool NoLogFlag) //bool N
     {
         if(!ZeroPowerNoNewShuttleFromNonRepeatMessage)
         {
-            TrainController->StopTTClockMessage(88, HeadCode + ": A train without power can't form a new service");
+            TrainController->StopTTClockUnicodeMessage(88, HeadCode + ": A train without power can't form a new service");
         }
         ZeroPowerNoNewShuttleFromNonRepeatMessage = true;
         Utilities->CallLogPop(2143);
@@ -7517,7 +7599,7 @@ void TTrain::RepeatShuttleOrRemainHere(int Caller, bool NoLogFlag) //bool NoLogF
     {
         if(!ZeroPowerNoRepeatShuttleMessage)
         {
-            TrainController->StopTTClockMessage(89, HeadCode + ": A train without power can't form a new service");
+            TrainController->StopTTClockUnicodeMessage(89, HeadCode + ": A train without power can't form a new service");
         }
         ZeroPowerNoRepeatShuttleMessage = true;
         Utilities->CallLogPop(2144);
@@ -7572,7 +7654,7 @@ void TTrain::RepeatShuttleOrNewNonRepeatService(int Caller, bool NoLogFlag) //bo
     {
         if(!ZeroPowerNoRepeatShuttleOrNewServiceMessage)
         {
-            TrainController->StopTTClockMessage(90, HeadCode + ": A train without power can't form a new service");
+            TrainController->StopTTClockUnicodeMessage(90, HeadCode + ": A train without power can't form a new service");
         }
         ZeroPowerNoRepeatShuttleOrNewServiceMessage = true;
         Utilities->CallLogPop(2145);
@@ -18211,6 +18293,23 @@ void TTrainController::StopTTClockMessage(int Caller, AnsiString Message)
     BaseTime = TDateTime::CurrentDateTime();
     StopTTClockFlag = false;
     Utilities->CallLogPop(1374);
+}
+
+// ---------------------------------------------------------------------------
+
+void TTrainController::StopTTClockUnicodeMessage(
+    int Caller, const UnicodeString &Message)
+// Localized UI must remain Unicode all the way to VCL. The diagnostic call log
+// is historically ANSI and may be lossy on a non-Chinese system code page.
+{
+    Utilities->CallLog.push_back(Utilities->TimeStamp() + "," +
+        AnsiString(Caller) + ",StopTTClockUnicodeMessage," + AnsiString(Message));
+    StopTTClockFlag = true;
+    RestartTime = TTClockTime;
+    ShowMessage(Message);
+    BaseTime = TDateTime::CurrentDateTime();
+    StopTTClockFlag = false;
+    Utilities->CallLogPop(2789);
 }
 
 // ---------------------------------------------------------------------------

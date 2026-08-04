@@ -128,6 +128,40 @@ foreach ($literal in $trackValidationLiterals) {
     }
 }
 
+# Second-round runtime paths must call a localization bridge. English fallback
+# text inside Localized* calls is intentional; these patterns only reject a
+# direct user-visible sink whose second argument remains a literal.
+$roundTwoChecks = @(
+    @{ file = 'InterfaceUnit.cpp'; pattern = 'ShowMessage\("(?:Location name|One or more entries|Timetable is empty|The basic syntax)'; label = 'interface prompt' },
+    @{ file = 'InterfaceUnit.cpp'; pattern = 'InfoPanel->Caption\s*=\s*"(?:PLATFORM NUMBERS|PORTAL DIRECTION|ROUTE CANCELLING|Timetable mode)'; label = 'information panel' },
+    @{ file = 'TrackUnit.cpp'; pattern = '(?m)^(?!\s*//)[^\r\n]*StopTTClock(?:Unicode)?Message\([^,]+,\s*"(?:Can''t|Must select|Route and preferred|No forward|Unable to reach|Invalid green)'; label = 'route status' },
+    @{ file = 'TrainUnit.cpp'; pattern = '(?m)^(?!\s*//)[^\r\n]*StopTTClock(?:Unicode)?Message\([^,]+,\s*HeadCode\s*\+\s*"(?: delayed| has suffered| failed to split|: A failed train)'; label = 'train operational status' }
+)
+foreach ($check in $roundTwoChecks) {
+    $source = Get-Content (Join-Path $PSScriptRoot "..\..\$($check.file)") -Raw
+    if ($source -match $check.pattern) {
+        $errors.Add("hard-coded second-round $($check.label) remains in $($check.file)")
+    }
+}
+
+# Localized status messages must remain UTF-16 through the VCL message sink.
+# The legacy AnsiString entry point is retained for unconverted code, while a
+# separately named method avoids overload ambiguity for narrow literals.
+$trainHeader = Get-Content (Join-Path $PSScriptRoot '..\..\TrainUnit.h') -Raw
+$trainSource = Get-Content (Join-Path $PSScriptRoot '..\..\TrainUnit.cpp') -Raw
+if ($trainHeader -notmatch 'StopTTClockUnicodeMessage\(int Caller, const UnicodeString &Message\)' -or
+    $trainSource -notmatch 'void TTrainController::StopTTClockUnicodeMessage[\s\S]*?ShowMessage\(Message\)') {
+    $errors.Add('Unicode-safe timetable-clock message entry point is missing or bypasses Unicode VCL ShowMessage')
+}
+if ($trackSource -match 'AnsiString\s+LocalizedTrackStatus' -or
+    $trainSource -match 'AnsiString\s+LocalizedTrainStatus') {
+    $errors.Add('localized Track/Train status helper must not narrow Unicode text to AnsiString')
+}
+if ($trackSource -match 'StopTTClockMessage\([^;]*LocalizedTrackStatus' -or
+    $trainSource -match 'StopTTClockMessage\([^;]*LocalizedTrainStatus') {
+    $errors.Add('localized Track/Train status bypasses the Unicode timetable-clock message entry point')
+}
+
 # A focused model check for the runtime's per-entry English fallback contract.
 $fallbackEnglish = 'Train {trainId:text} is {delay:int} minutes late.'
 $damagedChinese = 'Train {trainId:text} has damaged token {delay:time}.'

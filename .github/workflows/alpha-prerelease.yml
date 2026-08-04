@@ -1,0 +1,221 @@
+name: Publish alpha prerelease
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Alpha version without the v prefix (for example 0.1.0-alpha.1)
+        required: true
+        type: string
+      map_source_directory:
+        description: Optional absolute path to a manually staged, redistributable map pack on the self-hosted runner
+        required: false
+        type: string
+      map_manifest_name:
+        description: Manifest filename inside the external map directory
+        required: true
+        default: map-pack.json
+        type: string
+      authorized_test_maps_zip:
+        description: Optional absolute path to a manually generated tools/map-package authorized test ZIP on the self-hosted runner
+        required: false
+        type: string
+
+concurrency:
+  group: alpha-prerelease-${{ inputs.version }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  quality-gates:
+    uses: ./.github/workflows/quality-gates.yml
+
+  build-assets:
+    needs: quality-gates
+    runs-on: [self-hosted, Windows, X64, chineserailos-builder]
+    timeout-minutes: 90
+    outputs:
+      has_map: ${{ steps.package.outputs.has_map }}
+      has_authorized_test_maps: ${{ steps.package.outputs.has_authorized_test_maps }}
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
+      MAP_SOURCE_DIRECTORY: ${{ inputs.map_source_directory }}
+      MAP_MANIFEST_NAME: ${{ inputs.map_manifest_name }}
+      AUTHORIZED_TEST_MAPS_ZIP: ${{ inputs.authorized_test_maps_zip }}
+      BDS_23_ROOT: ${{ vars.BDS_23_ROOT }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          clean: true
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+          cache: true
+          cache-dependency-path: tools/RailRouteConverter/**/*.csproj
+      - name: Validate manual release inputs
+        shell: pwsh
+        run: |
+          if ($env:RELEASE_VERSION -notmatch '^[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$') {
+            throw 'version must have the form 0.1.0-alpha.1'
+          }
+          if (-not [string]::IsNullOrWhiteSpace($env:MAP_SOURCE_DIRECTORY) -and
+              -not [IO.Path]::IsPathRooted($env:MAP_SOURCE_DIRECTORY)) {
+            throw 'map_source_directory must be an absolute path outside the checkout'
+          }
+          if (-not [string]::IsNullOrWhiteSpace($env:AUTHORIZED_TEST_MAPS_ZIP) -and
+              -not [IO.Path]::IsPathRooted($env:AUTHORIZED_TEST_MAPS_ZIP)) {
+            throw 'authorized_test_maps_zip must be an absolute path outside the checkout'
+          }
+      - name: Build and package Win32 and Win64
+        id: package
+        shell: pwsh
+        run: |
+          $assetDirectory = Join-Path $env:RUNNER_TEMP "ChineseRailOS-alpha-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          if (Test-Path -LiteralPath $assetDirectory) {
+            $resolved = (Resolve-Path -LiteralPath $assetDirectory).Path
+            $runnerTemp = (Resolve-Path -LiteralPath $env:RUNNER_TEMP).Path.TrimEnd('\')
+            if (-not $resolved.StartsWith($runnerTemp + '\', [StringComparison]::OrdinalIgnoreCase)) {
+              throw "Unsafe asset cleanup path: $resolved"
+            }
+            Remove-Item -LiteralPath $resolved -Recurse -Force
+          }
+          New-Item -ItemType Directory -Path $assetDirectory | Out-Null
+          $parameters = @{
+            Version = $env:RELEASE_VERSION
+            Architecture = @('Win32','Win64')
+            Configuration = 'Release'
+            OutputDirectory = $assetDirectory
+          }
+          if (-not [string]::IsNullOrWhiteSpace($env:BDS_23_ROOT)) {
+            $parameters.BdsRoot = $env:BDS_23_ROOT
+          }
+          ./tools/release/New-ChineseRailOSRelease.ps1 @parameters | Format-Table -AutoSize
+          ./tools/release/New-RailRouteConverterRelease.ps1 `
+            -Version $env:RELEASE_VERSION -OutputDirectory $assetDirectory | Format-Table -AutoSize
+
+          $hasMap = -not [string]::IsNullOrWhiteSpace($env:MAP_SOURCE_DIRECTORY)
+          if ($hasMap) {
+            ./tools/release/New-ChineseRailOSMapPack.ps1 `
+              -SourceDirectory $env:MAP_SOURCE_DIRECTORY `
+              -ManifestName $env:MAP_MANIFEST_NAME `
+              -Version $env:RELEASE_VERSION `
+              -OutputDirectory $assetDirectory | Format-Table -AutoSize
+          }
+          $hasAuthorizedTestMaps = -not [string]::IsNullOrWhiteSpace($env:AUTHORIZED_TEST_MAPS_ZIP)
+          if ($hasAuthorizedTestMaps) {
+            $sourceZip = (Resolve-Path -LiteralPath $env:AUTHORIZED_TEST_MAPS_ZIP).Path
+            $workspace = (Resolve-Path -LiteralPath $env:GITHUB_WORKSPACE).Path.TrimEnd('\')
+            if ($sourceZip.StartsWith($workspace + '\', [StringComparison]::OrdinalIgnoreCase)) {
+              throw 'authorized_test_maps_zip must be manually staged outside the Git checkout'
+            }
+            $testMapAsset = Join-Path $assetDirectory "ChineseRailOS-$env:RELEASE_VERSION-TestMaps.zip"
+            Copy-Item -LiteralPath $sourceZip -Destination $testMapAsset
+          }
+          $manifestParameters = @{
+            AssetDirectory = $assetDirectory
+            Version = $env:RELEASE_VERSION
+            Commit = $env:GITHUB_SHA
+            RequireConverter = $true
+          }
+          if ($hasMap) { $manifestParameters.RequireMapPack = $true }
+          if ($hasAuthorizedTestMaps) {
+            $manifestParameters.AuthorizedTestMapsZipPath = $testMapAsset
+            $manifestParameters.RequireAuthorizedTestMaps = $true
+          }
+          ./tools/release/New-ReleaseAssetManifest.ps1 @manifestParameters
+          "asset_dir=$assetDirectory" >> $env:GITHUB_OUTPUT
+          "has_map=$($hasMap.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          "has_authorized_test_maps=$($hasAuthorizedTestMaps.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+      - name: Upload verified release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: alpha-release-assets-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ steps.package.outputs.asset_dir }}/*.zip
+            ${{ steps.package.outputs.asset_dir }}/RELEASE-MANIFEST.json
+            ${{ steps.package.outputs.asset_dir }}/SHA256SUMS-release.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  publish-prerelease:
+    needs: build-assets
+    runs-on: windows-latest
+    timeout-minutes: 20
+    environment: alpha-release
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_VERSION: ${{ inputs.version }}
+      HAS_MAP: ${{ needs.build-assets.outputs.has_map }}
+      HAS_AUTHORIZED_TEST_MAPS: ${{ needs.build-assets.outputs.has_authorized_test_maps }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: alpha-release-assets-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/alpha-assets
+      - uses: actions/setup-dotnet@v4
+        if: env.HAS_AUTHORIZED_TEST_MAPS == 'true'
+        with:
+          dotnet-version: 8.0.x
+          cache: true
+          cache-dependency-path: tools/RailRouteConverter/**/*.csproj
+      - name: Build converter validators for authorized test maps
+        if: env.HAS_AUTHORIZED_TEST_MAPS == 'true'
+        shell: pwsh
+        run: dotnet build ./tools/RailRouteConverter/RailRouteConverter.sln --configuration Release
+      - name: Re-verify downloaded assets
+        shell: pwsh
+        run: |
+          $parameters = @{
+            AssetDirectory = (Join-Path $env:RUNNER_TEMP 'alpha-assets')
+            Version = $env:RELEASE_VERSION
+            Commit = $env:GITHUB_SHA
+            VerifyOnly = $true
+            RequireConverter = $true
+          }
+          if ($env:HAS_MAP -eq 'true') { $parameters.RequireMapPack = $true }
+          if ($env:HAS_AUTHORIZED_TEST_MAPS -eq 'true') {
+            $parameters.AuthorizedTestMapsZipPath = Join-Path $env:RUNNER_TEMP "alpha-assets/ChineseRailOS-$env:RELEASE_VERSION-TestMaps.zip"
+            $parameters.RequireAuthorizedTestMaps = $true
+          }
+          ./tools/release/New-ReleaseAssetManifest.ps1 @parameters
+      - name: Create GitHub alpha prerelease
+        shell: pwsh
+        run: |
+          $tag = "v$env:RELEASE_VERSION"
+          $tagCommit = & git rev-parse "$tag^{commit}" 2>$null
+          if ($LASTEXITCODE -eq 0 -and $tagCommit.Trim() -cne $env:GITHUB_SHA) {
+            throw "Existing tag $tag does not point to the workflow commit."
+          }
+          & gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) { throw "GitHub release already exists: $tag" }
+          $assetDirectory = Join-Path $env:RUNNER_TEMP 'alpha-assets'
+          $notes = Join-Path $env:RUNNER_TEMP 'alpha-release-notes.md'
+          $mapNote = if ($env:HAS_MAP -eq 'true') { '本预发行同时提供经过独立许可门禁的地图包。' } else { '本预发行未附带地图包。' }
+          $testMapNote = if ($env:HAS_AUTHORIZED_TEST_MAPS -eq 'true') { '本预发行同时提供经过完整转换器复验的授权测试地图包。' } else { '本预发行未附带授权测试地图包。' }
+          @(
+            'ChineseRailOS Alpha 测试版本。',
+            '',
+            '- 提供 Win32、Win64 独立程序包，无需 Steam。',
+            '- 提供自包含 win-x64 RailRouteConverter，无需预装 .NET 8。',
+            '- 每个程序包包含 BDS 23 Redist 精确依赖清单及内部 SHA-256 清单。',
+            '- Release 级资产清单见 `RELEASE-MANIFEST.json` 和 `SHA256SUMS-release.txt`。',
+            "- $mapNote",
+            "- $testMapNote",
+            '',
+            '此版本用于验收测试，不代表稳定版。'
+          ) | Set-Content -LiteralPath $notes -Encoding utf8NoBOM
+          $assets = @(Get-ChildItem -LiteralPath $assetDirectory -File | Where-Object {
+            $_.Extension -eq '.zip' -or $_.Name -in @('RELEASE-MANIFEST.json','SHA256SUMS-release.txt')
+          } | Sort-Object Name | ForEach-Object { $_.FullName })
+          & gh release create $tag --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA `
+            --title "ChineseRailOS $tag" --notes-file $notes --prerelease @assets
+          if ($LASTEXITCODE -ne 0) { throw 'gh release create failed.' }

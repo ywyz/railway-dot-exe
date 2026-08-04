@@ -10,6 +10,8 @@ try {
 void Show() {
     Panel->Caption = L"Untranslated customer message";
     Panel->Caption = Localization->Text(L"screen.ready");
+    // Panel->Caption = L"Retired customer message";
+    Panel->Caption = LocalizedText(L"screen.ready", L"Ready");
 }
 '@
     Set-Content -LiteralPath (Join-Path $temporary 'Locales\en-GB.json') -Encoding utf8NoBOM -Value '{"screen.ready":"Ready"}'

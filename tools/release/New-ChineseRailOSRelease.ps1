@@ -14,6 +14,13 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'ReleaseTools.psm1') -Force
+$repositoryPath = [IO.Path]::GetFullPath($RepoRoot).TrimEnd('\')
+$releaseOutputPath = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
+if ($releaseOutputPath.Equals($repositoryPath, [StringComparison]::OrdinalIgnoreCase) -or
+    $releaseOutputPath.StartsWith($repositoryPath + '\', [StringComparison]::OrdinalIgnoreCase)) {
+    throw 'Application release output must remain outside the Git working tree.'
+}
+$OutputDirectory = $releaseOutputPath
 
 function Invoke-Checked([string] $Label, [scriptblock] $Command) {
     Write-Host "==> $Label"
@@ -103,7 +110,7 @@ foreach ($arch in $Architecture) {
         'BUILDING_CHINESE_COMMUNITY_EDITION.md','ACCEPTANCE_TEST_PLAN_ZH_CN.md',
         'BUG_REPORT_TEMPLATE_ZH_CN.md','QUICK_START_ZH_CN.md','LOCALIZATION.md',
         'VOICE_SERVICE.md','ONLINE_TTS_PLUGIN.md','IMPLEMENTATION_STATUS.md',
-        'THIRD_PARTY_NOTICES.md'
+        'THIRD_PARTY_NOTICES.md','WINDOWS_SERVER_TEST_ZH_CN.md'
     )) {
         Copy-Item -LiteralPath (Join-Path $RepoRoot "Docs\$doc") -Destination (Join-Path $package "Docs\$doc")
     }

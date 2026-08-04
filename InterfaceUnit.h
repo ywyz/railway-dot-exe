@@ -1056,6 +1056,12 @@ public: // AboutForm needs access to these
         const UnicodeString &Key,
         const std::vector<RailOSLocalization::TFormatArgument> &Arguments,
         UINT Flags = MB_OK | MB_ICONINFORMATION);
+    UnicodeString LocalizedText(const UnicodeString &Key,
+                                const UnicodeString &EnglishFallback) const;
+    UnicodeString LocalizedFormat(
+        const UnicodeString &Key,
+        const std::vector<RailOSLocalization::TFormatArgument> &Arguments,
+        const UnicodeString &EnglishFallback) const;
     bool ReceiveMultiplayerTrain(AnsiString ServiceReference, AnsiString HeadCode, int RepeatNumber,
                                  AnsiString FromBox, AnsiString DestinationPortal, AnsiString &FailureReason);
     void NotifyMultiplayerTrainExited(AnsiString ServiceReference, AnsiString HeadCode, int RepeatNumber,

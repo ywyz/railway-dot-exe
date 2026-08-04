@@ -52,26 +52,65 @@ $sourceFiles = @(Get-ChildItem -LiteralPath $Root -Recurse -File |
 
 $findings = [Collections.Generic.List[object]]::new()
 $allowed = [Collections.Generic.List[object]]::new()
-$cppSinkPattern = '(Caption|Hint|Title|Filter)\s*=|ShowMessage\s*\(|MessageBox(?:W)?\s*\(|Application->MessageBox|StopTTClockMessage\s*\('
+$cppSinkPattern = '(Caption|Hint|Title|Filter)\s*=|ShowMessage\s*\(|MessageBox(?:W)?\s*\(|Application->MessageBox|StopTTClock(?:Unicode)?Message\s*\('
 $cppLiteralPattern = '(?<![A-Za-z0-9_])L?"(?<text>(?:\\.|[^"\\])*)"'
 $dfmPattern = '^\s*(?<sink>Caption|Hint|Text|Title)\s*=\s*''(?<text>.*)''\s*$'
 
 foreach ($file in $sourceFiles) {
     $relative = Get-RelativePath $Root $file.FullName
     $lines = [IO.File]::ReadAllLines($file.FullName)
+    $inBlockComment = $false
     for ($index = 0; $index -lt $lines.Length; $index++) {
         $line = $lines[$index]
+        $scanLine = $line
+        if ($file.Extension -ne '.dfm') {
+            # Remove comment-only text before inspecting UI sinks. This is a
+            # lexical filter, not a C++ parser, but it avoids reporting the
+            # large amount of retired UI code retained in historical comments.
+            $clean = ''
+            $cursor = 0
+            while ($cursor -lt $scanLine.Length) {
+                if ($inBlockComment) {
+                    $close = $scanLine.IndexOf('*/', $cursor, [StringComparison]::Ordinal)
+                    if ($close -lt 0) { $cursor = $scanLine.Length; break }
+                    $inBlockComment = $false
+                    $cursor = $close + 2
+                    continue
+                }
+                $open = $scanLine.IndexOf('/*', $cursor, [StringComparison]::Ordinal)
+                $slash = $scanLine.IndexOf('//', $cursor, [StringComparison]::Ordinal)
+                if ($slash -ge 0 -and ($open -lt 0 -or $slash -lt $open)) {
+                    $clean += $scanLine.Substring($cursor, $slash - $cursor)
+                    $cursor = $scanLine.Length
+                    break
+                }
+                if ($open -lt 0) {
+                    $clean += $scanLine.Substring($cursor)
+                    $cursor = $scanLine.Length
+                    break
+                }
+                $clean += $scanLine.Substring($cursor, $open - $cursor)
+                $inBlockComment = $true
+                $cursor = $open + 2
+            }
+            $scanLine = $clean
+            # English text passed as the explicit emergency fallback of a
+            # locale bridge is already resourceized and must not be reported.
+            if ($scanLine -match '(LocalizedText|LocalizedFormat|LocalizedTrackStatus|LocalizedTrainStatus|ShowLocalizedTrackMessage|ShowLocalizedMessage)\s*\(') {
+                continue
+            }
+        }
         if ($file.Extension -eq '.dfm') {
-            $match = [regex]::Match($line, $dfmPattern)
+            $match = [regex]::Match($scanLine, $dfmPattern)
             if (-not $match.Success) { continue }
             $sink = "DFM.$($match.Groups['sink'].Value)"
             $texts = @($match.Groups['text'].Value)
         }
         else {
-            if ($line -notmatch $cppSinkPattern) { continue }
-            $sinkMatch = [regex]::Match($line, $cppSinkPattern)
+            if ($scanLine -notmatch $cppSinkPattern) { continue }
+            $sinkMatch = [regex]::Match($scanLine, $cppSinkPattern)
             $sink = $sinkMatch.Value.Trim()
-            $texts = @([regex]::Matches($line, $cppLiteralPattern) | ForEach-Object {
+            $texts = @([regex]::Matches($scanLine, $cppLiteralPattern) | ForEach-Object {
                 Convert-LiteralText $_.Groups['text'].Value
             })
         }

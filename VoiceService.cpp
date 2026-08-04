@@ -592,6 +592,14 @@ bool TVoiceService::Enqueue(const TVoiceEvent &event)
     try
     {
         EnterCriticalSection(&State->Lock);
+        // Stop() may have begun after the lock-free fast-path check above.
+        // Recheck while holding the queue lock so no event is accepted once
+        // shutdown has started.
+        if(InterlockedCompareExchange(&State->Stopping, 0, 0) != 0)
+        {
+            LeaveCriticalSection(&State->Lock);
+            return false;
+        }
         const int eventIndex = static_cast<int>(event.Type);
         if(!State->Config.Enabled || !State->Config.Events[eventIndex].Enabled)
         {
@@ -704,6 +712,11 @@ bool TVoiceService::Preview(const UnicodeString &text)
     try
     {
         EnterCriticalSection(&State->Lock);
+        if(InterlockedCompareExchange(&State->Stopping, 0, 0) != 0)
+        {
+            LeaveCriticalSection(&State->Lock);
+            return false;
+        }
         if(State->Queue.size() >= State->Config.QueueCapacity)
         {
             State->Queue.pop_front();

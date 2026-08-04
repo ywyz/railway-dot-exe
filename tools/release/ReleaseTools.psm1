@@ -341,7 +341,7 @@ function Assert-ReleasePackage {
         'Docs/BUILDING_CHINESE_COMMUNITY_EDITION.md',
         'Docs/ACCEPTANCE_TEST_PLAN_ZH_CN.md', 'Docs/BUG_REPORT_TEMPLATE_ZH_CN.md',
         'Docs/QUICK_START_ZH_CN.md', 'Docs/LOCALIZATION.md', 'Docs/VOICE_SERVICE.md',
-        'Docs/THIRD_PARTY_NOTICES.md'
+        'Docs/THIRD_PARTY_NOTICES.md', 'Docs/WINDOWS_SERVER_TEST_ZH_CN.md'
     )
     foreach ($item in $required) {
         if (-not (Test-Path -LiteralPath (Join-Path $PackageDirectory $item) -PathType Leaf)) {
@@ -374,9 +374,167 @@ function Assert-ReleasePackage {
             throw "Runtime manifest hash mismatch: $($item.name)"
         }
     }
+    $runtimeClosure = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $binaryQueue = [Collections.Generic.Queue[string]]::new()
+    $binaryQueue.Enqueue((Join-Path $PackageDirectory 'ChineseRailOS.exe'))
+    $visitedBinaries = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    while ($binaryQueue.Count -gt 0) {
+        $binary = $binaryQueue.Dequeue()
+        if (-not $visitedBinaries.Add($binary)) { continue }
+        foreach ($import in @(Get-PeImportedModules $binary)) {
+            if ($runtimeNames.Contains($import)) {
+                [void]$runtimeClosure.Add($import)
+                $binaryQueue.Enqueue((Join-Path $PackageDirectory $import))
+            }
+            elseif (Test-IsEmbarcaderoRuntimeName $import) {
+                throw "Imported Embarcadero runtime is missing from the package manifest: $import"
+            }
+        }
+    }
+    if ($runtimeClosure.Count -ne $runtimeNames.Count) {
+        $unused = @($runtimeNames | Where-Object { -not $runtimeClosure.Contains($_) } | Sort-Object)
+        throw "Runtime manifest contains files outside the executable dependency closure: $($unused -join ', ')"
+    }
     Test-Sha256Manifest $PackageDirectory
     $violations = @(Get-ReleaseBoundaryViolations -Path $PackageDirectory -RuntimeManifestPath $runtimeManifest)
     if ($violations.Count -gt 0) { throw "Release boundary violations:`n$($violations -join "`n")" }
+}
+
+function Test-SafeRelativeReleasePath([string] $Path) {
+    -not [string]::IsNullOrWhiteSpace($Path) -and
+        -not [IO.Path]::IsPathRooted($Path) -and
+        -not $Path.Contains('\') -and
+        -not ($Path -match '(^|/)\.\.(/|$)|(^|/)\.(/|$)|:|\x00') -and
+        -not $Path.StartsWith('/')
+}
+
+function Assert-ChineseRailOSMapPack {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string] $PackageDirectory)
+    foreach ($required in @('MAP-PACK-MANIFEST.json','README_ZH_CN.txt','SHA256SUMS.txt')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $PackageDirectory $required) -PathType Leaf)) {
+            throw "Map package is missing $required"
+        }
+    }
+    $manifest = Get-Content -LiteralPath (Join-Path $PackageDirectory 'MAP-PACK-MANIFEST.json') -Raw | ConvertFrom-Json
+    if ($manifest.schemaVersion -ne 1 -or $manifest.redistributionAllowed -ne $true -or
+        [string]$manifest.packId -notmatch '^[a-z0-9]+(?:-[a-z0-9]+)*$' -or
+        [string]$manifest.version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$' -or
+        [string]::IsNullOrWhiteSpace([string]$manifest.title) -or
+        [string]::IsNullOrWhiteSpace([string]$manifest.copyright) -or
+        [string]::IsNullOrWhiteSpace([string]$manifest.license) -or
+        [string]::IsNullOrWhiteSpace([string]$manifest.source) -or
+        [string]::IsNullOrWhiteSpace([string]$manifest.permissionEvidence)) {
+        throw 'Map package has incomplete identity or redistribution evidence.'
+    }
+    $files = @($manifest.files)
+    if ($files.Count -eq 0) { throw 'Map package manifest contains no files.' }
+    $paths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $railwayCount = 0
+    foreach ($item in $files) {
+        $relative = [string]$item.path
+        if (-not (Test-SafeRelativeReleasePath $relative) -or -not $paths.Add($relative) -or
+            [string]::IsNullOrWhiteSpace([string]$item.displayName) -or
+            [string]$item.sha256 -notmatch '^[0-9a-f]{64}$') {
+            throw "Unsafe or incomplete map-pack entry: $relative"
+        }
+        $extension = [IO.Path]::GetExtension($relative)
+        if ($extension -notmatch '(?i)^\.(rly|ttb)$') { throw "Unsupported map-pack file type: $relative" }
+        if ($extension -ieq '.rly') { $railwayCount++ }
+        $packaged = Join-Path $PackageDirectory ("Maps/" + $relative)
+        if (-not (Test-Path -LiteralPath $packaged -PathType Leaf) -or
+            (Get-Sha256 $packaged) -cne [string]$item.sha256) {
+            throw "Map-pack file hash mismatch: $relative"
+        }
+    }
+    if ($railwayCount -eq 0) { throw 'Map package must contain at least one operational .rly file.' }
+    $expected = @('MAP-PACK-MANIFEST.json','README_ZH_CN.txt','SHA256SUMS.txt') +
+        @($files | ForEach-Object { "Maps/$([string]$_.path)" })
+    $actual = @(Get-ChildItem -LiteralPath $PackageDirectory -Recurse -File | ForEach-Object {
+        [IO.Path]::GetRelativePath($PackageDirectory, $_.FullName).Replace('\','/')
+    })
+    if ((@($expected | Sort-Object) -join "`n") -cne (@($actual | Sort-Object) -join "`n")) {
+        throw 'Map package contains undeclared files.'
+    }
+    foreach ($relative in $actual) {
+        if ($relative -match '(?i)\.bytes$|\.dev$|(^|/)(steamapps|workshop)(/|$)|\.(dll|bpl|wav|mp3|ogg|flac)$') {
+            throw "Forbidden content in map package: $relative"
+        }
+    }
+    Test-Sha256Manifest $PackageDirectory
+    $manifest
+}
+
+function Assert-RailRouteConverterPackage {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string] $PackageDirectory)
+    $required = @(
+        'RailRouteConverter.Cli.exe','RailRouteConverter.Cli.dll',
+        'RailRouteConverter.Cli.deps.json','RailRouteConverter.Cli.runtimeconfig.json',
+        'coreclr.dll','hostfxr.dll','hostpolicy.dll','LICENSE','README.md',
+        'CONVERTER-VERSION.json','SHA256SUMS.txt'
+    )
+    foreach ($item in $required) {
+        if (-not (Test-Path -LiteralPath (Join-Path $PackageDirectory $item) -PathType Leaf)) {
+            throw "Self-contained converter package is missing $item"
+        }
+    }
+    $identity = Get-Content -LiteralPath (Join-Path $PackageDirectory 'CONVERTER-VERSION.json') -Raw | ConvertFrom-Json
+    if ($identity.product -cne 'ChineseRailOS RailRouteConverter' -or
+        [string]$identity.version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$' -or
+        [string]$identity.commit -notmatch '^[0-9a-f]{40}$' -or
+        $identity.runtimeIdentifier -cne 'win-x64' -or $identity.selfContained -ne $true -or
+        (Get-PeArchitecture (Join-Path $PackageDirectory 'RailRouteConverter.Cli.exe')) -cne 'Win64') {
+        throw 'Self-contained converter package identity is invalid.'
+    }
+    foreach ($file in @(Get-ChildItem -LiteralPath $PackageDirectory -Recurse -File)) {
+        $relative = [IO.Path]::GetRelativePath($PackageDirectory, $file.FullName).Replace('\','/')
+        if ($relative -match '(?i)\.(bytes|dev|rly|ttb|wav|mp3|ogg|flac|pdb)$|(^|/)(steamapps|workshop)(/|$)') {
+            throw "Forbidden file in converter package: $relative"
+        }
+    }
+    Test-Sha256Manifest $PackageDirectory
+    $identity
+}
+
+function Expand-SafeReleaseZip {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string] $ZipPath,
+        [Parameter(Mandatory)][string] $DestinationDirectory,
+        [Int64] $MaximumExpandedBytes = 4GB,
+        [int] $MaximumEntries = 100000
+    )
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    New-Item -ItemType Directory -Path $DestinationDirectory -Force | Out-Null
+    $destinationRoot = [IO.Path]::GetFullPath($DestinationDirectory).TrimEnd('\')
+    $archive = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $ZipPath).Path)
+    try {
+        if ($archive.Entries.Count -gt $MaximumEntries) { throw 'Release archive has too many entries.' }
+        [Int64]$total = 0
+        foreach ($entry in $archive.Entries) {
+            $total += $entry.Length
+            if ($total -gt $MaximumExpandedBytes) { throw 'Release archive exceeds the expanded-size limit.' }
+            $relative = $entry.FullName.Replace('\','/')
+            if (-not (Test-SafeRelativeReleasePath $relative.TrimEnd('/'))) {
+                throw "Unsafe release archive entry: $relative"
+            }
+            $unixType = (($entry.ExternalAttributes -shr 16) -band 0xf000)
+            if ($unixType -eq 0xa000) { throw "Symbolic links are forbidden in release archives: $relative" }
+            $target = [IO.Path]::GetFullPath((Join-Path $destinationRoot $relative))
+            if (-not $target.StartsWith($destinationRoot + '\', [StringComparison]::OrdinalIgnoreCase)) {
+                throw "Release archive entry escapes extraction root: $relative"
+            }
+            if ($relative.EndsWith('/')) { New-Item -ItemType Directory -Path $target -Force | Out-Null; continue }
+            $parent = Split-Path -Parent $target
+            New-Item -ItemType Directory -Path $parent -Force | Out-Null
+            $input = $entry.Open(); $output = [IO.File]::Open($target, [IO.FileMode]::CreateNew)
+            try { $input.CopyTo($output) }
+            finally { $output.Dispose(); $input.Dispose() }
+        }
+    }
+    finally { $archive.Dispose() }
 }
 
 function Write-Sha256Manifest([string] $PackageDirectory) {
