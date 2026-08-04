@@ -115,21 +115,24 @@ public sealed class RailOsTimetableExporter
 
         if (start is not null)
         {
-            var incident = document.Topology.Edges.FirstOrDefault(edge =>
-                string.Equals(edge.FromNodeId, start.Id, StringComparison.Ordinal) ||
-                string.Equals(edge.ToNodeId, start.Id, StringComparison.Ordinal));
-            if (incident is not null)
+            var neighbour = document.Topology.Edges
+                .Where(edge => string.Equals(edge.FromNodeId, start.Id, StringComparison.Ordinal) ||
+                               string.Equals(edge.ToNodeId, start.Id, StringComparison.Ordinal))
+                .Select(edge => string.Equals(edge.FromNodeId, start.Id, StringComparison.Ordinal)
+                    ? edge.ToNodeId
+                    : edge.FromNodeId)
+                .Where(byId.ContainsKey)
+                .Select(id => byId[id])
+                .OrderBy(node => node.Position.X > start.Position.X ? 0 : 1)
+                .ThenBy(node => node.Position.Y > start.Position.Y ? 0 : 1)
+                .ThenBy(node => node.Id, StringComparer.Ordinal)
+                .FirstOrDefault();
+            if (neighbour is not null)
             {
-                var otherId = string.Equals(incident.FromNodeId, start.Id, StringComparison.Ordinal)
-                    ? incident.ToNodeId
-                    : incident.FromNodeId;
-                if (byId.TryGetValue(otherId, out var other))
-                {
-                    var dx = Math.Sign(other.Position.X - start.Position.X);
-                    var dy = Math.Sign(other.Position.Y - start.Position.Y);
-                    if (dx != 0 || dy != 0)
-                        return (start.Position, new GridPoint(start.Position.X + dx, start.Position.Y + dy));
-                }
+                var dx = Math.Sign(neighbour.Position.X - start.Position.X);
+                var dy = Math.Sign(neighbour.Position.Y - start.Position.Y);
+                if (dx != 0 || dy != 0)
+                    return (start.Position, new GridPoint(start.Position.X + dx, start.Position.Y + dy));
             }
         }
 

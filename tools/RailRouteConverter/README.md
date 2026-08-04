@@ -154,16 +154,22 @@ redistribution rights.
 
 ## Supported mapping
 
-- Legacy `level.txt`: header metadata, conservative ASCII grid connectivity,
-  station definitions, and simple timetable rows. Rail Route's historical
-  private-use glyphs remain unknown until each glyph has an evidenced mapping.
+- Legacy `level.txt`: header metadata, station definitions, simple timetable
+  rows, inline platform chains, and the historical compact track alphabet used
+  for curves, points, crossings, one-link ends and signal overlays. The
+  compatibility table records external links only and is independently
+  implemented; unrecognized glyphs remain Unknown rather than guessed.
 - New `savedMap.bytes`: secure decoding of ordinary MessagePack and
   MessagePack-CSharp Lz4BlockArray. The registered SavedGame 2.0.x-2.2.x schema
   maps tracks, auto blocks, tunnels, switches, signals, platforms, portals and
   buffer-stop candidates. Half-grid source coordinates use a documented 2x
   target grid. Unsupported sensor/accessory objects are counted in diagnostics.
-- RailOS `.dev`: horizontal, vertical, and diagonal generic track tags, plus
-  approximate switch/signal/portal tags. Every named platform is serialized as
+- RailOS `.dev`: horizontal, vertical, tight/loose diagonal, point and crossing
+  tags mirrored in one catalog. The exporter expands non-native three-to-five
+  direction junctions into adjacent representable cells and the validator
+  rejects missing or non-reciprocal neighbours. Signal/portal semantics that
+  cannot occupy the source geometry are retained as explicit review warnings,
+  never as silent straight-track fallbacks. Every named platform is serialized as
   a RailOS inactive platform element (speed tags 76-79) at the same coordinate
   as its active track. The structural validator cross-checks platform side,
   coordinate and operational location name. The exporter uses Windows code page
@@ -197,3 +203,7 @@ to this repository without the author's explicit redistribution permission.
 Local analysis reports may expose map names and identifiers; review them before
 sharing. A SHA-256 hash proves which local input was tested, but is not a copy of
 the map and does not grant any rights.
+
+For the screenshot-assisted local QA boundary and why screenshots are not an
+operational topology source by themselves, see
+[`../../Docs/SCREENSHOT_MAP_WORKFLOW_ZH_CN.md`](../../Docs/SCREENSHOT_MAP_WORKFLOW_ZH_CN.md).

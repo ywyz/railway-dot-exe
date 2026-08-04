@@ -20,7 +20,7 @@ Build the converter, then build outside the repository:
 ```powershell
 dotnet build tools/RailRouteConverter/RailRouteConverter.sln -c Release
 pwsh -File tools/map-package/New-AuthorizedMapTestPackage.ps1 `
-  -OutputZip C:\ChineseRailOS-Releases\ChineseRailOS-authorized-map-tests-v1.1.zip `
+  -OutputZip C:\ChineseRailOS-Releases\ChineseRailOS-authorized-map-tests-v1.2.zip `
   -AcknowledgeAuthorization
 ```
 
@@ -33,7 +33,7 @@ Verify extraction safety, manifest and payload hashes, and converter reads:
 ```powershell
 dotnet build tools/RailRouteConverter/RailRouteConverter.sln -c Release
 pwsh -File tools/map-package/Test-AuthorizedMapTestPackage.ps1 `
-  -ZipPath C:\ChineseRailOS-Releases\ChineseRailOS-authorized-map-tests-v1.1.zip
+  -ZipPath C:\ChineseRailOS-Releases\ChineseRailOS-authorized-map-tests-v1.2.zip
 ```
 
 The ZIP contains the five source inputs, five structurally validated RailOS
@@ -43,6 +43,8 @@ train profiles, a compact conversion summary, `manifest.json`,
 development draft requiring RailOS Track Build and manual inspection; it is not
 an operational `.rly`. The SavedGame inputs have no evidenced service data, so
 the package does not invent three empty or guessed timetables.
+Package schema 1.2 records the per-map export scale; Qinhuangdao uses scale 2
+so complex junction expansion has an unused adjacent RailOS grid cell.
 
 ZIP entries have a fixed timestamp, stable order, fixed compression settings
 and normalized UTF-8/LF metadata. No preview image, Steam user ID, station
@@ -53,7 +55,7 @@ resume reviewed output without overwriting a partial cache:
 
 ```powershell
 pwsh -File tools/map-package/New-AuthorizedMapTestPackage.ps1 `
-  -OutputZip C:\ChineseRailOS-Releases\ChineseRailOS-authorized-map-tests-v1.1.zip `
+  -OutputZip C:\ChineseRailOS-Releases\ChineseRailOS-authorized-map-tests-v1.2.zip `
   -ConversionCacheDirectory C:\ChineseRailOS-MapConversionCache `
   -AcknowledgeAuthorization
 ```
