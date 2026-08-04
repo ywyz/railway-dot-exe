@@ -78,6 +78,7 @@ OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <vcl.h>
 #include <windows.h>            //needed for 64 bit compilation
 #include "Modding.h"
+#include "VoiceService.h"
 
 // ---------------------------------------------------------------------------
 
@@ -94,6 +95,11 @@ class TMultiplayerPeerForm;
 class TTrain;
 class TTrainDataEntry;
 class API; //forward class declaration instead of including header  added at v2.10.0
+namespace RailOSLocalization
+{
+class TLocalization;
+struct TFormatArgument;
+}
 
 class TInterface : public TForm
 {
@@ -1042,6 +1048,20 @@ public: // AboutForm needs access to these
 
     void SetPausedOrZoomedInfoCaption(int Caller); //ActionsDueForm needs access
 ///< Sets the information panel message for zoom-out or paused modes
+    /** Display a locale resource using the application's standard title.
+        Public so engine units can report user-actionable validation failures
+        without loading or owning a second localization service. */
+    void ShowLocalizedMessage(const UnicodeString &Key, UINT Flags = MB_OK | MB_ICONINFORMATION);
+    void ShowLocalizedMessage(
+        const UnicodeString &Key,
+        const std::vector<RailOSLocalization::TFormatArgument> &Arguments,
+        UINT Flags = MB_OK | MB_ICONINFORMATION);
+    UnicodeString LocalizedText(const UnicodeString &Key,
+                                const UnicodeString &EnglishFallback) const;
+    UnicodeString LocalizedFormat(
+        const UnicodeString &Key,
+        const std::vector<RailOSLocalization::TFormatArgument> &Arguments,
+        const UnicodeString &EnglishFallback) const;
     bool ReceiveMultiplayerTrain(AnsiString ServiceReference, AnsiString HeadCode, int RepeatNumber,
                                  AnsiString FromBox, AnsiString DestinationPortal, AnsiString &FailureReason);
     void NotifyMultiplayerTrainExited(AnsiString ServiceReference, AnsiString HeadCode, int RepeatNumber,
@@ -1085,6 +1105,35 @@ public: // AboutForm needs access to these
 
 
 private:
+    RailOSLocalization::TLocalization *Localization;
+    UnicodeString SelectedLanguage;
+    TMenuItem *LanguageMenuItem;
+    TMenuItem *EnglishLanguageMenuItem;
+    TMenuItem *ChineseLanguageMenuItem;
+    bool VoiceEnabled;
+    bool VoiceEnterEnabled;
+    bool VoiceSafetyEnabled;
+    int VoiceVolume;
+    int VoiceSpeechRate;
+    UnicodeString VoiceTokenId;
+    std::vector<TVoiceDescriptor> VoiceDescriptors;
+    TMenuItem *VoiceMenuItem;
+    TMenuItem *VoiceEnabledMenuItem;
+    TMenuItem *VoiceEnterMenuItem;
+    TMenuItem *VoiceSafetyMenuItem;
+    TMenuItem *VoiceVolumeMenuItem;
+    TMenuItem *VoiceSelectionMenuItem;
+    TMenuItem *VoiceRateMenuItem;
+    TMenuItem *VoicePreviewMenuItem;
+    TMenuItem *VoiceSettingsMenuItem;
+
+    void InitializeLocalization();
+    void BuildLanguageMenu();
+    void BuildVoiceMenu();
+    void ApplySelectedLanguage();
+    void SetTimetableVisibilityButton(bool ShowEditor);
+    void __fastcall LanguageMenuItemClick(TObject *Sender);
+    void __fastcall VoiceMenuItemClick(TObject *Sender);
 
     friend FeatureModManager;
 

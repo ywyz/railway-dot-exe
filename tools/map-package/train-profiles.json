@@ -1,0 +1,19 @@
+{
+  "fixtureLicense": "ChineseRailOS test-only assumptions; GPL-3.0-only; independently selected and not copied from a source map",
+  "profiles": {
+    "COMMUTER": {
+      "entrySpeedKph": 0,
+      "maximumSpeedKph": 120,
+      "massTonnes": 250,
+      "maximumBrakeRate": 25,
+      "powerAtRailKw": 2500
+    },
+    "IC": {
+      "entrySpeedKph": 0,
+      "maximumSpeedKph": 200,
+      "massTonnes": 450,
+      "maximumBrakeRate": 25,
+      "powerAtRailKw": 6000
+    }
+  }
+}

@@ -1,0 +1,47 @@
+name: Quality gates
+
+on:
+  push:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  portable-checks:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+          cache: true
+          cache-dependency-path: tools/RailRouteConverter/**/*.csproj
+      - name: Validate locale resources and core-caption leakage
+        shell: pwsh
+        run: |
+          ./tests/localization/Validate-Locales.ps1
+          ./tools/release/Validate-PackagedLocales.ps1 -Locales ./Locales
+          ./tests/localization/LocalizationAudit.Tests.ps1
+          ./tools/LocalizationAudit/Invoke-LocalizationAudit.ps1 -Output "$env:RUNNER_TEMP/localization-audit.json"
+      - name: Validate voice service contract
+        shell: pwsh
+        run: |
+          ./tests/VoiceServiceContract.Tests.ps1
+          ./tests/VoicePack.Tests.ps1
+      - name: Build converter
+        shell: pwsh
+        run: dotnet build ./tools/RailRouteConverter/RailRouteConverter.sln --configuration Release
+      - name: Test converter
+        shell: pwsh
+        run: dotnet run --project ./tools/RailRouteConverter/tests/RailRouteConverter.Tests --configuration Release
+      - name: Reject private/derived release content
+        shell: pwsh
+        run: ./tools/release/Test-ReleaseBoundary.ps1 -Path . -TrackedRepository
+      - name: Test release tooling without C++Builder
+        shell: pwsh
+        run: |
+          ./tools/release/tests/ReleaseTools.Tests.ps1
+          ./tests/upstream/Test-UpstreamLocalizationScope.Tests.ps1

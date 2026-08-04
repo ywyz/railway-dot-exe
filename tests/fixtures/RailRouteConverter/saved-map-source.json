@@ -1,0 +1,12 @@
+{
+  "fixtureLicense": "CC0-1.0",
+  "description": "Synthetic keyed schema used only to exercise safe MessagePack-CSharp Lz4BlockArray input.",
+  "mapName": "Synthetic LZ4 Junction",
+  "mapUuid": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+  "author": "RailOS contributors",
+  "gameVersion": "synthetic-1",
+  "nodes": [
+    { "id": "n1", "x": 0, "y": 0, "type": "Track" },
+    { "id": "n2", "x": 1, "y": 0, "type": "Signal", "name": "Synthetic Central" }
+  ]
+}

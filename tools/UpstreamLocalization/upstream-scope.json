@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "allowedPaths": [
+    "Localization.cpp",
+    "Localization.h",
+    "Locales/en-GB.json",
+    "InterfaceUnit.cpp",
+    "InterfaceUnit.h",
+    "railway.cbproj",
+    "tests/localization/*",
+    "Docs/UPSTREAM_LOCALIZATION_CANDIDATE.md"
+  ],
+  "forbiddenPathPatterns": [
+    "(^|/)(Railways|Sessions|Program timetables|Formatted timetables)(/|$)",
+    "(^|/)(CommunityVoice|VoiceEvent|VoiceService|VoiceSettingsUnit)",
+    "(^|/)tools/RailRouteConverter(/|$)",
+    "(^|/)Locales/(?!en-GB\\.json$)",
+    "\\.(bytes|dev|rly|ttb|wav|mp3|ogg)$"
+  ],
+  "forbiddenAddedContentPatterns": [
+    "ChineseRailOS",
+    "zh[-_]CN",
+    "CommunityVoice|VoiceEvent|VoiceService|VoiceSettingsUnit",
+    "RailRouteConverter",
+    "[\\u3400-\\u4DBF\\u4E00-\\u9FFF]"
+  ]
+}

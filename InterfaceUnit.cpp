@@ -60,6 +60,9 @@
 #include "Utilities.h"
 #include "API.h"        //added at v2.10.0
 #include "MultiplayerPeer.h"
+#include "Localization.h"
+#include "CommunityVoice.h"
+#include "VoiceSettingsUnit.h"
 #include <dirent.h>
 #include <Filectrl.hpp> //to check whether directories exist
 
@@ -268,7 +271,7 @@ void TInterface::loadGraphicsSet() {
     Modifier->load_graphic(ZoomButton->Glyph, "ZoomOut");  //added here as missed earlier - was in ClearandRebuildRailway so only matters with slower startup in v3,x,x
 	Modifier->load_graphic(SetGapsButton->Glyph, "ConnectGaps");
 	Modifier->load_graphic(SetLengthsButton->Glyph, "SetDists");
-	Modifier->load_graphic(ShowHideTTButton->Glyph, "Hide");
+	SetTimetableVisibilityButton(false);
 	Modifier->load_graphic(SigAspectButton->Glyph, "FourAspect"); // new at version 0.6
 	Modifier->load_graphic(SigPrefConsecButton->Glyph, "PrefTop");
 	Modifier->load_graphic(SigPrefNonConsecButton->Glyph, "PrefBottom");
@@ -381,6 +384,26 @@ void __fastcall TInterface::ModGraphicsMenuClick(TObject* Sender) {
 __fastcall TInterface::TInterface(TComponent* Owner) : TForm(Owner)
 {
     // constructor
+    Localization = NULL;
+    SelectedLanguage = L"en-GB";
+    LanguageMenuItem = NULL;
+    EnglishLanguageMenuItem = NULL;
+    ChineseLanguageMenuItem = NULL;
+    VoiceEnabled = false;
+    VoiceEnterEnabled = true;
+    VoiceSafetyEnabled = true;
+    VoiceVolume = 100;
+    VoiceSpeechRate = 4;
+    VoiceTokenId = UnicodeString();
+    VoiceMenuItem = NULL;
+    VoiceEnabledMenuItem = NULL;
+    VoiceEnterMenuItem = NULL;
+    VoiceSafetyMenuItem = NULL;
+    VoiceVolumeMenuItem = NULL;
+    VoiceSelectionMenuItem = NULL;
+    VoiceRateMenuItem = NULL;
+    VoicePreviewMenuItem = NULL;
+    VoiceSettingsMenuItem = NULL;
     PeerMultiplayerButton = NULL;
     PeerMultiplayerForm = NULL;
     OperateMultiplayerMenuItem = NULL;
@@ -395,7 +418,8 @@ __fastcall TInterface::TInterface(TComponent* Owner) : TForm(Owner)
     ModeMenu->Insert(OperateRailwayMenuItem->MenuIndex + 1, OperateMultiplayerMenuItem);
     SetPlatformNumbersMenuItem = new TMenuItem(this);
     SetPlatformNumbersMenuItem->Caption = "Set platform numbers...";
-    SetPlatformNumbersMenuItem->Hint = "Click a platform and type the number used by the WTT";
+    SetPlatformNumbersMenuItem->Hint = LocalizedText(
+        L"hint.platform_number", L"Click a platform and type the number used by the WTT");
     SetPlatformNumbersMenuItem->OnClick = SetPlatformNumbersMenuItemClick;
     SetPlatformNumbersMenuItem->Enabled = false;
     ModeMenu->Insert(PlanPrefDirsMenuItem->MenuIndex + 1, SetPlatformNumbersMenuItem);
@@ -647,7 +671,8 @@ __fastcall TInterface::TInterface(TComponent* Owner) : TForm(Owner)
         PeerMultiplayerButton->Width = 30;
         PeerMultiplayerButton->Height = 30;
         PeerMultiplayerButton->Caption = "MP";
-        PeerMultiplayerButton->Hint = "Open peer-to-peer multiplayer";
+        PeerMultiplayerButton->Hint = LocalizedText(
+            L"hint.multiplayer.open_peer", L"Open peer-to-peer multiplayer");
         PeerMultiplayerButton->ShowHint = true;
         PeerMultiplayerButton->OnClick = PeerMultiplayerButtonClick;
         PeerMultiplayerForm = new TMultiplayerPeerForm(this, this,
@@ -701,6 +726,12 @@ __fastcall TInterface::TInterface(TComponent* Owner) : TForm(Owner)
             SaveConfigFile(0);  //added at v2.13.1 so always have a config file
 		}
 
+        InitializeLocalization();
+        BuildLanguageMenu();
+        RailOSVoice::Initialize(VoiceEnabled, VoiceVolume, VoiceEnterEnabled,
+                                VoiceSafetyEnabled, VoiceTokenId,
+                                VoiceSpeechRate);
+        BuildVoiceMenu();
 		Modifier->attach_callback([this](){this->loadGraphicsSet();});
 		Modifier->attach_callback([this](){this->loadSignalAspectGraphics();});
 		Modifier->attach_callback([this](){this->SaveConfigFile(0);});
@@ -763,6 +794,10 @@ __fastcall TInterface::TInterface(TComponent* Owner) : TForm(Owner)
         TTLabel12->Caption = TTLabelStr12;
         TTLabel13->Caption = TTLabelStr13;
         TTLabel15->Caption = TTLabelStr15;
+
+        // Apply after the legacy DFM/constructor captions above have been
+        // installed, otherwise they overwrite the selected locale.
+        ApplySelectedLanguage();
 
 		SelectBitmap->TransparentColor = Utilities->clTransparent;
 
@@ -894,6 +929,7 @@ __fastcall TInterface::~TInterface()
     // destructor
     try
     {
+        RailOSVoice::Shutdown();
         // rewrite ConfigFile with signal handedness, background colour, InitialDir values (may be same but no matter) & default track element length & speed limit
         SaveConfigFile(1);   //added at v2.11.0
         DeleteFile(TempTTFileName); // added at v2.5.0 to prevent temporary files building up
@@ -921,6 +957,8 @@ __fastcall TInterface::~TInterface()
         delete RailGraphics;
         delete Utilities;
         delete session_api_;        //added at v2.10.0
+        delete Localization;
+        Localization = NULL;
     }
     catch(const Exception &e)
     {
@@ -928,6 +966,500 @@ __fastcall TInterface::~TInterface()
     }
 }
 ////autocalls FormResize at end
+
+// ---------------------------------------------------------------------------
+
+void TInterface::InitializeLocalization()
+{
+    // The VCL form constructor calls this exactly once.  Localization is a
+    // raw member and has no guaranteed value before this point, so deleting it
+    // here is undefined behaviour (and can crash in std::map destruction).
+    Localization = new RailOSLocalization::TLocalization();
+    const UnicodeString LocaleDirectory = TPath::Combine(
+        ExcludeTrailingPathDelimiter(ExtractFilePath(Application->ExeName)),
+        L"Locales");
+    Localization->LoadFromDirectory(LocaleDirectory, SelectedLanguage);
+    SelectedLanguage = Localization->CurrentLocale();
+}
+
+// ---------------------------------------------------------------------------
+
+void TInterface::BuildLanguageMenu()
+{
+    LanguageMenuItem = new TMenuItem(this);
+    EnglishLanguageMenuItem = new TMenuItem(this);
+    ChineseLanguageMenuItem = new TMenuItem(this);
+
+    EnglishLanguageMenuItem->RadioItem = true;
+    EnglishLanguageMenuItem->GroupIndex = 61;
+    EnglishLanguageMenuItem->Tag = 0;
+    EnglishLanguageMenuItem->OnClick = LanguageMenuItemClick;
+
+    ChineseLanguageMenuItem->RadioItem = true;
+    ChineseLanguageMenuItem->GroupIndex = 61;
+    ChineseLanguageMenuItem->Tag = 1;
+    ChineseLanguageMenuItem->OnClick = LanguageMenuItemClick;
+
+    LanguageMenuItem->Add(EnglishLanguageMenuItem);
+    LanguageMenuItem->Add(ChineseLanguageMenuItem);
+    ModeMenu->Add(LanguageMenuItem);
+}
+
+// ---------------------------------------------------------------------------
+
+void TInterface::BuildVoiceMenu()
+{
+    VoiceMenuItem = new TMenuItem(this);
+    VoiceEnabledMenuItem = new TMenuItem(this);
+    VoiceEnterMenuItem = new TMenuItem(this);
+    VoiceSafetyMenuItem = new TMenuItem(this);
+    VoiceVolumeMenuItem = new TMenuItem(this);
+    VoiceSelectionMenuItem = new TMenuItem(this);
+    VoiceRateMenuItem = new TMenuItem(this);
+    VoicePreviewMenuItem = new TMenuItem(this);
+    VoiceSettingsMenuItem = new TMenuItem(this);
+
+    VoiceEnabledMenuItem->Caption = L"Enabled";
+    VoiceEnabledMenuItem->Tag = 10;
+    VoiceEnabledMenuItem->AutoCheck = true;
+    VoiceEnabledMenuItem->Checked = VoiceEnabled;
+    VoiceEnabledMenuItem->OnClick = VoiceMenuItemClick;
+
+    VoiceEnterMenuItem->Caption = L"Train entry announcements";
+    VoiceEnterMenuItem->Tag = 11;
+    VoiceEnterMenuItem->AutoCheck = true;
+    VoiceEnterMenuItem->Checked = VoiceEnterEnabled;
+    VoiceEnterMenuItem->OnClick = VoiceMenuItemClick;
+
+    VoiceSafetyMenuItem->Caption = L"Safety alerts";
+    VoiceSafetyMenuItem->Tag = 12;
+    VoiceSafetyMenuItem->AutoCheck = true;
+    VoiceSafetyMenuItem->Checked = VoiceSafetyEnabled;
+    VoiceSafetyMenuItem->OnClick = VoiceMenuItemClick;
+
+    const int Volumes[3] = {50, 75, 100};
+    for(int Index = 0; Index < 3; ++Index)
+    {
+        TMenuItem *VolumeItem = new TMenuItem(this);
+        VolumeItem->Caption = IntToStr(Volumes[Index]) + L"%";
+        VolumeItem->Tag = 100 + Volumes[Index];
+        VolumeItem->RadioItem = true;
+        VolumeItem->GroupIndex = 62;
+        VolumeItem->Checked = VoiceVolume == Volumes[Index];
+        VolumeItem->OnClick = VoiceMenuItemClick;
+        VoiceVolumeMenuItem->Add(VolumeItem);
+    }
+
+    TMenuItem *AutomaticVoiceItem = new TMenuItem(this);
+    AutomaticVoiceItem->Caption = L"Automatic (prefer Simplified Chinese)";
+    AutomaticVoiceItem->Tag = 499;
+    AutomaticVoiceItem->RadioItem = true;
+    AutomaticVoiceItem->GroupIndex = 63;
+    AutomaticVoiceItem->Checked = VoiceTokenId.IsEmpty();
+    AutomaticVoiceItem->OnClick = VoiceMenuItemClick;
+    VoiceSelectionMenuItem->Add(AutomaticVoiceItem);
+
+    UnicodeString VoiceWarning;
+    VoiceDescriptors.clear();
+    RailOSVoice::EnumerateVoices(VoiceDescriptors, VoiceWarning);
+    for(unsigned int Index = 0; Index < VoiceDescriptors.size(); ++Index)
+    {
+        TMenuItem *VoiceItem = new TMenuItem(this);
+        VoiceItem->Caption = VoiceDescriptors[Index].Name;
+        VoiceItem->Tag = 500 + static_cast<int>(Index);
+        VoiceItem->RadioItem = true;
+        VoiceItem->GroupIndex = 63;
+        VoiceItem->Checked = VoiceTokenId == VoiceDescriptors[Index].Id;
+        VoiceItem->OnClick = VoiceMenuItemClick;
+        VoiceSelectionMenuItem->Add(VoiceItem);
+    }
+
+    for(int Rate = 1; Rate <= 7; ++Rate)
+    {
+        TMenuItem *RateItem = new TMenuItem(this);
+        RateItem->Caption = IntToStr(Rate);
+        RateItem->Tag = 400 + Rate;
+        RateItem->RadioItem = true;
+        RateItem->GroupIndex = 64;
+        RateItem->Checked = VoiceSpeechRate == Rate;
+        RateItem->OnClick = VoiceMenuItemClick;
+        VoiceRateMenuItem->Add(RateItem);
+    }
+
+    VoicePreviewMenuItem->Caption = L"Preview";
+    VoicePreviewMenuItem->Tag = 300;
+    VoicePreviewMenuItem->OnClick = VoiceMenuItemClick;
+
+    VoiceSettingsMenuItem->Tag = 301;
+    VoiceSettingsMenuItem->OnClick = VoiceMenuItemClick;
+
+    VoiceMenuItem->Add(VoiceEnabledMenuItem);
+    VoiceMenuItem->Add(VoiceEnterMenuItem);
+    VoiceMenuItem->Add(VoiceSafetyMenuItem);
+    VoiceMenuItem->Add(VoiceVolumeMenuItem);
+    VoiceMenuItem->Add(VoiceSelectionMenuItem);
+    VoiceMenuItem->Add(VoiceRateMenuItem);
+    VoiceMenuItem->Add(VoicePreviewMenuItem);
+    VoiceMenuItem->Add(VoiceSettingsMenuItem);
+    ModeMenu->Add(VoiceMenuItem);
+}
+
+// ---------------------------------------------------------------------------
+
+void TInterface::ApplySelectedLanguage()
+{
+    if(Localization == NULL)
+    {
+        return;
+    }
+
+    FileMenu->Caption = Localization->Text(L"menu.file");
+    LoadRailwayMenuItem->Caption = Localization->Text(L"menu.file.load_railway");
+    SaveMenuItem->Caption = Localization->Text(L"menu.file.save_railway");
+    SaveAsMenuItem->Caption = Localization->Text(L"menu.file.save_railway") + L"...";
+    LoadTimetableMenuItem->Caption = Localization->Text(L"menu.file.load_timetable");
+    LoadSessionMenuItem->Caption = Localization->Text(L"menu.file.load_session");
+    ExportTTMenuItem->Caption = Localization->Text(L"menu.file.export_timetable") + L"...";
+    ClearAllMenuItem->Caption = Localization->Text(L"menu.file.clear_all");
+    ExitMenuItem->Caption = Localization->Text(L"menu.file.exit");
+
+    ModeMenu->Caption = Localization->Text(L"menu.mode");
+    BuildTrackMenuItem->Caption = Localization->Text(L"menu.mode.track");
+    PlanPrefDirsMenuItem->Caption = Localization->Text(L"menu.mode.preferred_directions");
+    SetPlatformNumbersMenuItem->Caption = Localization->Text(L"menu.mode.platform_numbers") + L"...";
+    SetPortalDirectionsMenuItem->Caption = Localization->Text(L"menu.mode.portal_directions") + L"...";
+    CreateTimetableMenuItem->Caption = Localization->Text(L"menu.mode.timetable");
+    EditTimetableMenuItem->Caption = Localization->Text(L"menu.mode.edit_timetable") + L"...";
+    OperateRailwayMenuItem->Caption = Localization->Text(L"menu.mode.operation");
+    OperateMultiplayerMenuItem->Caption = Localization->Text(L"menu.mode.operation_multiplayer");
+    ConvertToOtherHandSignalsMenuItem->Caption = Localization->Text(
+        Utilities->RHSignalFlag
+            ? L"menu.mode.signals_to_left"
+            : L"menu.mode.signals_to_right");
+    WhiteBgndMenuItem->Caption = Localization->Text(L"menu.mode.background_white");
+    BlackBgndMenuItem->Caption = Localization->Text(L"menu.mode.background_black");
+    BlueBgndMenuItem->Caption = Localization->Text(L"menu.mode.background_blue");
+
+    EditMenu->Caption = Localization->Text(L"menu.edit");
+    SelectMenuItem->Caption = Localization->Text(L"menu.edit.select");
+    ReselectMenuItem->Caption = Localization->Text(L"menu.edit.reselect");
+    CutMenuItem->Caption = Localization->Text(L"action.cut");
+    CopyMenuItem->Caption = Localization->Text(L"action.copy");
+    FlipMenuItem->Caption = Localization->Text(L"menu.edit.flip");
+    MirrorMenuItem->Caption = Localization->Text(L"menu.edit.mirror");
+    RotateMenuItem->Caption = Localization->Text(L"menu.edit.rotate");
+    PasteMenuItem->Caption = Localization->Text(L"action.paste");
+    DeleteMenuItem->Caption = Localization->Text(L"action.delete");
+    SelectLengthsMenuItem->Caption = Localization->Text(L"menu.edit.select_lengths");
+    SelectBiDirPrefDirsMenuItem->Caption = Localization->Text(L"menu.edit.select_bidirectional_directions");
+    CancelSelectionMenuItem->Caption = Localization->Text(L"menu.edit.cancel_selection");
+    CheckPrefDirConflictsMenuItem->Caption = Localization->Text(L"menu.edit.check_direction_conflicts");
+    FloatingInfoMenu->Caption = Localization->Text(L"menu.information");
+    TrackInfoOnOffMenuItem->Caption = Localization->Text(L"menu.information.track");
+    TrainStatusInfoOnOffMenuItem->Caption = Localization->Text(L"menu.information.train_status");
+    ImageMenu->Caption = Localization->Text(L"menu.images");
+    SaveImageNoGridMenuItem->Caption = Localization->Text(L"menu.images.save_without_grid") + L"...";
+    SaveImageAndGridMenuItem->Caption = Localization->Text(L"menu.images.save_with_grid") + L"...";
+    SaveImageAndPrefDirsMenuItem->Caption = Localization->Text(L"menu.images.save_directions") + L"...";
+    SaveOperatingImageMenuItem->Caption = Localization->Text(L"menu.images.save_operation") + L"...";
+
+    NoDelaysMenuItem->Caption = Localization->Text(L"status.delay.none");
+    MinorDelaysMenuItem->Caption = Localization->Text(L"status.delay.minor");
+    ModerateDelaysMenuItem->Caption = Localization->Text(L"status.delay.moderate");
+    MajorDelaysMenuItem->Caption = Localization->Text(L"status.delay.major");
+    NoFailuresMenuItem->Caption = Localization->Text(L"status.failure.none");
+    MinorFailuresMenuItem->Caption = Localization->Text(L"status.failure.minor");
+    ModerateFailuresMenuItem->Caption = Localization->Text(L"status.failure.moderate");
+    MajorFailuresMenuItem->Caption = Localization->Text(L"status.failure.major");
+
+    HelpMenu->Caption = Localization->Text(L"menu.help");
+    OpenHelpMenuItem->Caption = Localization->Text(L"menu.help.contents");
+    AboutMenuItem->Caption = Localization->Text(L"menu.help.about");
+
+    LanguageMenuItem->Caption = Localization->Text(L"menu.options.language");
+    EnglishLanguageMenuItem->Caption = Localization->Text(L"language.english");
+    ChineseLanguageMenuItem->Caption = Localization->Text(L"language.chinese_simplified");
+    EnglishLanguageMenuItem->Checked = SelectedLanguage == L"en-GB";
+    ChineseLanguageMenuItem->Checked = SelectedLanguage == L"zh-CN";
+    VoiceMenuItem->Caption = Localization->Text(L"menu.options.voice");
+    VoiceEnabledMenuItem->Caption = Localization->Text(L"menu.options.voice.enabled");
+    VoiceEnterMenuItem->Caption = Localization->Text(L"menu.options.voice.entry");
+    VoiceSafetyMenuItem->Caption = Localization->Text(L"menu.options.voice.safety");
+    VoiceVolumeMenuItem->Caption = Localization->Text(L"menu.options.voice.volume");
+    VoiceSelectionMenuItem->Caption = Localization->Text(L"menu.options.voice.selection");
+    VoiceRateMenuItem->Caption = Localization->Text(L"menu.options.voice.rate");
+    VoicePreviewMenuItem->Caption = Localization->Text(L"menu.options.voice.preview");
+    VoiceSettingsMenuItem->Caption = Localization->Text(L"menu.options.voice.settings");
+    if(VoiceSelectionMenuItem->Count > 0)
+    {
+        VoiceSelectionMenuItem->Items[0]->Caption =
+            Localization->Text(L"menu.options.voice.automatic");
+    }
+    VoiceEnabledMenuItem->Checked = VoiceEnabled;
+    VoiceEnterMenuItem->Checked = VoiceEnterEnabled;
+    VoiceSafetyMenuItem->Checked = VoiceSafetyEnabled;
+    for(int Index = 0; Index < VoiceVolumeMenuItem->Count; ++Index)
+    {
+        VoiceVolumeMenuItem->Items[Index]->Checked =
+            VoiceVolumeMenuItem->Items[Index]->Tag == 100 + VoiceVolume;
+    }
+
+    LoadRailwayDialog->Title = Localization->Text(L"dialog.open_railway.title");
+    LoadRailwayDialog->Filter = Localization->Text(L"dialog.filter.railway");
+    TimetableDialog->Title = Localization->Text(L"dialog.open_timetable.title");
+    TimetableDialog->Filter = Localization->Text(L"dialog.filter.timetable");
+    LoadSessionDialog->Title = Localization->Text(L"dialog.open_session.title");
+    LoadSessionDialog->Filter = Localization->Text(L"dialog.filter.session");
+    SaveRailwayDialog->Title = Localization->Text(L"dialog.save_railway.title");
+    SaveRailwayDialog->Filter = Localization->Text(L"dialog.filter.railway");
+    SaveTTDialog->Title = Localization->Text(L"dialog.save_timetable.title");
+    SaveTTDialog->Filter = Localization->Text(L"dialog.filter.timetable");
+
+    TimetablePanelLabel->Caption = Localization->Text(L"timetable.editor.title");
+    TTLabel9->Caption = Localization->Text(L"timetable.editor.entries");
+    TTLabel11->Caption = Localization->Text(L"timetable.editor.start_time");
+    TTLabel8->Caption = Localization->Text(L"timetable.editor.contents");
+    TTLabel14->Caption = Localization->Text(L"timetable.editor.help");
+    TTInfoMemo->Lines->Text = Localization->Text(L"timetable.editor.help");
+    TTLabel12->Caption = Localization->Text(L"timetable.editor.warning");
+    ServiceCodeLabel->Caption = Localization->Text(L"timetable.editor.service_codes");
+    TTLabel1->Caption = Localization->Text(L"timetable.codes.group1");
+    TTLabel2->Caption = Localization->Text(L"timetable.codes.group2");
+    TTLabel3->Caption = Localization->Text(L"timetable.codes.group3");
+    TTLabel5->Caption = Localization->Text(L"timetable.codes.location_forms");
+    TTLabel6->Caption = Localization->Text(L"timetable.codes.parameters");
+    TTLabel7->Caption = Localization->Text(L"timetable.codes.arrival_help");
+    TTLabel13->Caption = Localization->Text(L"timetable.codes.shuttle_parameters");
+    TTLabel15->Caption = Localization->Text(L"timetable.codes.repeat_help");
+    PreviousTTEntryButton->Caption = Localization->Text(L"action.previous");
+    NextTTEntryButton->Caption = Localization->Text(L"action.next");
+    NewTTEntryButton->Caption = Localization->Text(L"action.new");
+    CopyTTEntryButton->Caption = Localization->Text(L"action.copy");
+    CutTTEntryButton->Caption = Localization->Text(L"action.cut");
+    PasteTTEntryButton->Caption = Localization->Text(L"action.paste");
+    DeleteTTEntryButton->Caption = Localization->Text(L"action.delete");
+    CancelTTEntryButton->Caption = Localization->Text(L"action.cancel");
+    SaveTTEntryButton->Caption = Localization->Text(L"action.save");
+    ValidateTimetableButton->Caption = Localization->Text(L"action.validate");
+    SaveTTButton->Caption = Localization->Text(L"action.save");
+    SaveTTAsButton->Caption = Localization->Text(L"action.save_as");
+    RestoreTTButton->Caption = Localization->Text(L"action.restore");
+    ExportTTButton->Caption = Localization->Text(L"action.export");
+    AZOrderButton->Caption = Localization->Text(L"timetable.action.az_order");
+    TimeOrderButton->Caption = Localization->Text(L"timetable.action.time_order");
+    ConflictAnalysisButton->Caption = Localization->Text(L"timetable.action.conflict_analysis");
+    ExpandRepeatsButton->Caption = Localization->Text(L"timetable.action.expand_repeats");
+    InvertTTEntryButton->Caption = Localization->Text(L"timetable.action.invert_entry");
+    MoveTTEntryUpButton->Caption = Localization->Text(L"timetable.action.move_up");
+    MoveTTEntryDownButton->Caption = Localization->Text(L"timetable.action.move_down");
+    AddMinsButton->Caption = Localization->Text(L"timetable.action.add_minutes");
+    SubMinsButton->Caption = Localization->Text(L"timetable.action.subtract_minutes");
+    TTServiceSyntaxCheckButton->Caption = Localization->Text(L"timetable.action.syntax_check");
+    OperateButton->Caption = Localization->Text(L"action.start_operation");
+    InfoPanel->Caption = Localization->Text(L"info.select_main_menu");
+    SigImagePanel->Caption = Localization->Text(
+        Utilities->RHSignalFlag ? L"signal.side.right" : L"signal.side.left");
+    SetTimetableVisibilityButton(!TimetableEditPanel->Visible);
+    SetCaption(10);
+}
+
+// ---------------------------------------------------------------------------
+
+void TInterface::SetTimetableVisibilityButton(bool ShowEditor)
+{
+    if(Localization != NULL && SelectedLanguage == L"zh-CN")
+    {
+        ShowHideTTButton->Glyph->SetSize(0, 0);
+        ShowHideTTButton->Caption = Localization->Text(
+            ShowEditor ? L"action.show" : L"action.hide");
+        return;
+    }
+    ShowHideTTButton->Caption = L"";
+    Modifier->load_graphic(ShowHideTTButton->Glyph,
+                           ShowEditor ? "Show" : "Hide");
+}
+
+// ---------------------------------------------------------------------------
+
+void TInterface::ShowLocalizedMessage(const UnicodeString &Key, UINT Flags)
+{
+    const UnicodeString Text = Localization != NULL ? Localization->Text(Key) : Key;
+    const UnicodeString Title = Localization != NULL
+        ? Localization->Text(L"app.title") : UnicodeString(L"Railway");
+    ::MessageBoxW(Handle, Text.c_str(), Title.c_str(), Flags);
+}
+
+// ---------------------------------------------------------------------------
+
+void TInterface::ShowLocalizedMessage(
+    const UnicodeString &Key,
+    const std::vector<RailOSLocalization::TFormatArgument> &Arguments,
+    UINT Flags)
+{
+    const UnicodeString Text = Localization != NULL
+        ? Localization->Format(Key, Arguments) : Key;
+    const UnicodeString Title = Localization != NULL
+        ? Localization->Text(L"app.title") : UnicodeString(L"Railway");
+    ::MessageBoxW(Handle, Text.c_str(), Title.c_str(), Flags);
+}
+
+// ---------------------------------------------------------------------------
+
+UnicodeString TInterface::LocalizedText(
+    const UnicodeString &Key, const UnicodeString &EnglishFallback) const
+{
+    return Localization != NULL ? Localization->Text(Key) : EnglishFallback;
+}
+
+// ---------------------------------------------------------------------------
+
+UnicodeString TInterface::LocalizedFormat(
+    const UnicodeString &Key,
+    const std::vector<RailOSLocalization::TFormatArgument> &Arguments,
+    const UnicodeString &EnglishFallback) const
+{
+    return Localization != NULL ? Localization->Format(Key, Arguments)
+                                : EnglishFallback;
+}
+
+// ---------------------------------------------------------------------------
+
+void __fastcall TInterface::LanguageMenuItemClick(TObject *Sender)
+{
+    TMenuItem *Item = dynamic_cast<TMenuItem *>(Sender);
+    if(Item == NULL || Localization == NULL)
+    {
+        return;
+    }
+
+    const UnicodeString Requested = Item->Tag == 1 ? L"zh-CN" : L"en-GB";
+    Localization->SetLocale(Requested);
+    SelectedLanguage = Localization->CurrentLocale();
+    ApplySelectedLanguage();
+    SetCaption(10);
+    SaveConfigFile(0);
+}
+
+// ---------------------------------------------------------------------------
+
+void __fastcall TInterface::VoiceMenuItemClick(TObject *Sender)
+{
+    TMenuItem *Item = dynamic_cast<TMenuItem *>(Sender);
+    if(Item == NULL)
+    {
+        return;
+    }
+
+    if(Item->Tag == 10)
+    {
+        VoiceEnabled = Item->Checked;
+        RailOSVoice::SetEnabled(VoiceEnabled);
+    }
+    else if(Item->Tag == 11)
+    {
+        VoiceEnterEnabled = Item->Checked;
+        RailOSVoice::SetEventEnabled(veTrainApproachingArea, VoiceEnterEnabled);
+        RailOSVoice::SetEventEnabled(veTrainEnteredArea, VoiceEnterEnabled);
+        RailOSVoice::SetEventEnabled(veTrainReadyToDepart, VoiceEnterEnabled);
+        RailOSVoice::SetEventEnabled(veTrainLate, VoiceEnterEnabled);
+        RailOSVoice::SetEventEnabled(veTrainApproachingPass, VoiceEnterEnabled);
+        RailOSVoice::SetEventEnabled(veTrainStoppedAtStation, VoiceEnterEnabled);
+        RailOSVoice::SetEventEnabled(veTrainDeparted, VoiceEnterEnabled);
+        RailOSVoice::SetEventEnabled(veTrainPassing, VoiceEnterEnabled);
+        RailOSVoice::SetEventEnabled(veTrainDirectionChange, VoiceEnterEnabled);
+    }
+    else if(Item->Tag == 12)
+    {
+        VoiceSafetyEnabled = Item->Checked;
+        RailOSVoice::SetEventEnabled(veSignalPassedAtDanger, VoiceSafetyEnabled);
+        RailOSVoice::SetEventEnabled(veEmergencyBrake, VoiceSafetyEnabled);
+        RailOSVoice::SetEventEnabled(veDerailment, VoiceSafetyEnabled);
+        RailOSVoice::SetEventEnabled(veCollision, VoiceSafetyEnabled);
+        RailOSVoice::SetEventEnabled(veSafetyReminder, VoiceSafetyEnabled);
+    }
+    else if(Item->Tag >= 150 && Item->Tag <= 200)
+    {
+        VoiceVolume = Item->Tag - 100;
+        RailOSVoice::SetMasterVolume(VoiceVolume);
+    }
+    else if(Item->Tag == 300)
+    {
+        RailOSVoice::Preview(Localization != NULL ?
+            Localization->Text(L"menu.options.voice.preview_text") :
+            UnicodeString(L"Voice announcement preview."));
+    }
+    else if(Item->Tag == 301)
+    {
+        TVoiceSettingsModel Settings;
+        Settings.Enabled = VoiceEnabled;
+        Settings.OperationalEventsEnabled = VoiceEnterEnabled;
+        Settings.SafetyEventsEnabled = VoiceSafetyEnabled;
+        Settings.MasterVolume = VoiceVolume;
+        Settings.SpeechRate = VoiceSpeechRate;
+        Settings.VoiceTokenId = VoiceTokenId;
+        Settings.ApplicationVersion = GetVersion();
+        Settings.Language = SelectedLanguage;
+
+        if(EditVoiceSettings(this, Localization, Settings, VoiceDescriptors))
+        {
+            VoiceEnabled = Settings.Enabled;
+            VoiceEnterEnabled = Settings.OperationalEventsEnabled;
+            VoiceSafetyEnabled = Settings.SafetyEventsEnabled;
+            VoiceVolume = Settings.MasterVolume;
+            VoiceSpeechRate = Settings.SpeechRate;
+            VoiceTokenId = Settings.VoiceTokenId;
+
+            RailOSVoice::SetEnabled(VoiceEnabled);
+            RailOSVoice::SetMasterVolume(VoiceVolume);
+            RailOSVoice::SetVoice(VoiceTokenId);
+            RailOSVoice::SetSpeechRate(VoiceSpeechRate);
+            const TVoiceEventType OperationalEvents[] = {
+                veTrainApproachingArea, veTrainEnteredArea,
+                veTrainReadyToDepart, veTrainLate, veTrainApproachingPass,
+                veTrainStoppedAtStation, veTrainDeparted, veTrainPassing,
+                veTrainDirectionChange
+            };
+            for(unsigned int Index = 0;
+                Index < sizeof(OperationalEvents) / sizeof(OperationalEvents[0]);
+                ++Index)
+                RailOSVoice::SetEventEnabled(OperationalEvents[Index], VoiceEnterEnabled);
+            const TVoiceEventType SafetyEvents[] = {
+                veSignalPassedAtDanger, veEmergencyBrake, veDerailment,
+                veCollision, veSafetyReminder
+            };
+            for(unsigned int Index = 0;
+                Index < sizeof(SafetyEvents) / sizeof(SafetyEvents[0]);
+                ++Index)
+                RailOSVoice::SetEventEnabled(SafetyEvents[Index], VoiceSafetyEnabled);
+            ApplySelectedLanguage();
+        }
+        else
+        {
+            // Preview may temporarily switch voice/rate. Restore persisted
+            // values when the dialog is cancelled.
+            RailOSVoice::SetMasterVolume(VoiceVolume);
+            RailOSVoice::SetVoice(VoiceTokenId);
+            RailOSVoice::SetSpeechRate(VoiceSpeechRate);
+        }
+    }
+    else if(Item->Tag >= 401 && Item->Tag <= 407)
+    {
+        VoiceSpeechRate = Item->Tag - 400;
+        RailOSVoice::SetSpeechRate(VoiceSpeechRate);
+    }
+    else if(Item->Tag == 499)
+    {
+        VoiceTokenId = UnicodeString();
+        RailOSVoice::SetVoice(VoiceTokenId);
+    }
+    else if(Item->Tag >= 500 &&
+            Item->Tag - 500 < static_cast<int>(VoiceDescriptors.size()))
+    {
+        VoiceTokenId = VoiceDescriptors[Item->Tag - 500].Id;
+        RailOSVoice::SetVoice(VoiceTokenId);
+    }
+    SaveConfigFile(0);
+}
 
 // ---------------------------------------------------------------------------
 
@@ -1281,8 +1813,8 @@ void __fastcall TInterface::TrackOKButtonClick(TObject *Sender)
                 }
                 ClearandRebuildRailway(0);
                 Display->InvertElement(0, HLoc * 16, VLoc * 16);
-                ShowMessage("Incomplete track or other error - see highlighted element (it may be behind this message "
-                            "which can be moved by left clicking the mouse in the title bar and dragging it).");
+                ShowLocalizedMessage(L"error.track.incomplete",
+                                     MB_OK | MB_ICONWARNING);
                 ClearandRebuildRailway(1); // to clear inversion
                 Level1Mode = TrackMode;
                 SetLevel1Mode(39);
@@ -1295,7 +1827,8 @@ void __fastcall TInterface::TrackOKButtonClick(TObject *Sender)
             else
             {
                 // reach here if there are no track elements
-                ShowMessage("Unable to set any track links");
+                ShowLocalizedMessage(L"error.track.no_links",
+                                     MB_OK | MB_ICONWARNING);
                 Level1Mode = TrackMode;
                 SetLevel1Mode(40);
                 Level2TrackMode = AddTrack;
@@ -1323,7 +1856,7 @@ void __fastcall TInterface::TrackOKButtonClick(TObject *Sender)
             Level1Mode = TrackMode;
             SetLevel1Mode(36); // back to TrackMode if not in AddTrack mode
         }
-        ShowMessage("Successful Completion");
+        ShowLocalizedMessage(L"message.track.validation_success");
         Screen->Cursor = TCursor(-2); // Arrow //added at v2.11.1
         Utilities->CallLogPop(2);
     }
@@ -1522,7 +2055,9 @@ void TInterface::SetPlatformNumberAt(int HLoc, int VLoc)
        !TrackPositionHasPlatform(startPosition))
     {
         InfoPanel->Visible = true;
-        InfoPanel->Caption = "PLATFORM NUMBERS: Click directly on a named platform track.";
+        InfoPanel->Caption = LocalizedText(
+            L"info.platform.select_named_track",
+            L"PLATFORM NUMBERS: Click directly on a named platform track.");
         return;
     }
 
@@ -1530,19 +2065,29 @@ void TInterface::SetPlatformNumberAt(int HLoc, int VLoc)
     if(selected.ActiveTrackElementName.Trim() == "")
     {
         InfoPanel->Visible = true;
-        InfoPanel->Caption = "PLATFORM NUMBERS: Name this location before assigning its platform number.";
+        InfoPanel->Caption = LocalizedText(
+            L"info.platform.name_location_first",
+            L"PLATFORM NUMBERS: Name this location before assigning its platform number.");
         return;
     }
 
     UnicodeString entered = UnicodeString(selected.PlatformNumber);
-    const UnicodeString prompt = UnicodeString("Platform number for ") + UnicodeString(selected.ActiveTrackElementName) +
-                                 UnicodeString("\n\nExamples: 1, 2, 3A. Leave blank to clear it.");
-    if(!InputQuery(L"Set platform number", prompt, entered)) return;
+    const UnicodeString prompt = LocalizedFormat(
+        L"dialog.platform_number.prompt",
+        std::vector<RailOSLocalization::TFormatArgument>{
+            RailOSLocalization::TFormatArgument(
+                L"location", UnicodeString(selected.ActiveTrackElementName))},
+        UnicodeString(L"Platform number for ") +
+            UnicodeString(selected.ActiveTrackElementName) +
+            UnicodeString(L"\n\nExamples: 1, 2, 3A. Leave blank to clear it."));
+    if(!InputQuery(LocalizedText(L"dialog.platform_number.title",
+                                 L"Set platform number"),
+                   prompt, entered)) return;
     AnsiString platformNumber = AnsiString(entered).Trim().UpperCase();
     if(platformNumber.Length() > 12 || platformNumber.Pos("|") > 0 || platformNumber.Pos(";") > 0 ||
        platformNumber.Pos(",") > 0 || platformNumber.Pos("\r") > 0 || platformNumber.Pos("\n") > 0)
     {
-        ShowMessage("Use a short platform number such as 1, 2 or 3A. Commas, semicolons and | are not allowed.");
+        ShowLocalizedMessage(L"error.platform_number.invalid", MB_OK | MB_ICONWARNING);
         return;
     }
 
@@ -1571,9 +2116,31 @@ void TInterface::SetPlatformNumberAt(int HLoc, int VLoc)
     if(changed > 0) ResetChangedFileDataAndCaption(30, true);
     Display->Rectangle(0, HLoc * 16, VLoc * 16, clB0G0R5, 0, 2);
     InfoPanel->Visible = true;
-    InfoPanel->Caption = "PLATFORM NUMBERS: " + selected.ActiveTrackElementName +
-                         (platformNumber == "" ? " platform number cleared." : " = platform " + platformNumber + ".") +
-                         " Click another platform to continue.";
+    if(platformNumber == "")
+    {
+        InfoPanel->Caption = LocalizedFormat(
+            L"info.platform.cleared",
+            std::vector<RailOSLocalization::TFormatArgument>{
+                RailOSLocalization::TFormatArgument(
+                    L"location", UnicodeString(selected.ActiveTrackElementName))},
+            UnicodeString(L"PLATFORM NUMBERS: ") +
+                UnicodeString(selected.ActiveTrackElementName) +
+                L" platform number cleared. Click another platform to continue.");
+    }
+    else
+    {
+        InfoPanel->Caption = LocalizedFormat(
+            L"info.platform.assigned",
+            std::vector<RailOSLocalization::TFormatArgument>{
+                RailOSLocalization::TFormatArgument(
+                    L"location", UnicodeString(selected.ActiveTrackElementName)),
+                RailOSLocalization::TFormatArgument(
+                    L"platform", UnicodeString(platformNumber))},
+            UnicodeString(L"PLATFORM NUMBERS: ") +
+                UnicodeString(selected.ActiveTrackElementName) + L" = platform " +
+                UnicodeString(platformNumber) +
+                L". Click another platform to continue.");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1585,7 +2152,9 @@ void TInterface::SetOrDescribePortalDirection(int HLoc, int VLoc, bool CycleDire
        Track->TrackElementAt(1760, position).TrackType != Continuation)
     {
         InfoPanel->Visible = true;
-        InfoPanel->Caption = "PORTAL DIRECTION: Select a continuation at the edge of the map.";
+        InfoPanel->Caption = LocalizedText(
+            L"info.portal.select_continuation",
+            L"PORTAL DIRECTION: Select a continuation at the edge of the map.");
         return;
     }
 
@@ -1601,15 +2170,25 @@ void TInterface::SetOrDescribePortalDirection(int HLoc, int VLoc, bool CycleDire
         ResetChangedFileDataAndCaption(29, true);
     }
 
-    AnsiString direction = "Both - trains may enter or leave here";
+    UnicodeString direction = LocalizedText(
+        L"portal.direction.both", L"Both - trains may enter or leave here");
     if(portal.PortalDirection == TTrackElement::PortalEntry)
-        direction = "Entry only - trains may enter this map here";
+        direction = LocalizedText(
+            L"portal.direction.entry", L"Entry only - trains may enter this map here");
     else if(portal.PortalDirection == TTrackElement::PortalExit)
-        direction = "Exit only - trains may leave this map here";
+        direction = LocalizedText(
+            L"portal.direction.exit", L"Exit only - trains may leave this map here");
     const AnsiString portalName = portal.ActiveTrackElementName != "" ? portal.ActiveTrackElementName : portal.ElementID;
     InfoPanel->Visible = true;
-    InfoPanel->Caption = "PORTAL DIRECTION: " + portalName + " = " + direction +
-                         ". Left click to cycle; right click to inspect.";
+    InfoPanel->Caption = LocalizedFormat(
+        L"info.portal.direction",
+        std::vector<RailOSLocalization::TFormatArgument>{
+            RailOSLocalization::TFormatArgument(
+                L"portal", UnicodeString(portalName)),
+            RailOSLocalization::TFormatArgument(L"direction", direction)},
+        UnicodeString(L"PORTAL DIRECTION: ") + UnicodeString(portalName) +
+            L" = " + direction +
+            L". Left click to cycle; right click to inspect.");
     Display->Rectangle(0, HLoc * 16, VLoc * 16, clB0G0R5, 0, 2);
 }
 
@@ -1622,7 +2201,7 @@ void __fastcall TInterface::LocationNameKeyUp(TObject *Sender, WORD &Key, TShift
         Utilities->CallLog.push_back(Utilities->TimeStamp() + ",LocationNameKeyUp," + AnsiString(Key));
         if(Track->LNPendingList.empty())
         {
-            ShowMessage("Error, location name being entered without an entry in LNPendingList");
+            ShowLocalizedMessage(L"error.location.internal_state", MB_OK | MB_ICONERROR);
             Level1Mode = TrackMode;
             SetLevel1Mode(46);
             Level2TrackMode = AddLocationName;
@@ -1662,9 +2241,18 @@ void __fastcall TInterface::LocationNameKeyUp(TObject *Sender, WORD &Key, TShift
 
                 if(LocationNameTextBox->Text != "") //if new name is NULL then don't give message but carry out all other
                 {                                   //functions - added at v2.14.0
-                    UnicodeString MessageStr = UnicodeString("Another location named '") + LocationNameTextBox->Text +
-                        UnicodeString("' already exists.  If you continue its name will be erased.  Do you wish to continue?");
-                    int button = Application->MessageBox(MessageStr.c_str(), L"Warning!", MB_YESNO | MB_ICONWARNING);
+                    UnicodeString MessageStr = LocalizedFormat(
+                        L"message.location.replace_confirm",
+                        std::vector<RailOSLocalization::TFormatArgument>{
+                            RailOSLocalization::TFormatArgument(
+                                L"location", LocationNameTextBox->Text)},
+                        UnicodeString(L"Another location named '") +
+                            LocationNameTextBox->Text +
+                            L"' already exists. If you continue its name will be erased. Continue?");
+                    int button = ::MessageBoxW(
+                        Handle, MessageStr.c_str(),
+                        LocalizedText(L"app.title", L"Railway").c_str(),
+                        MB_YESNO | MB_ICONWARNING);
                     if(button == IDNO)
                     {
                         Track->LNPendingList.clear(); // get rid of existing entry
@@ -1745,7 +2333,7 @@ void __fastcall TInterface::LocationNameKeyUp(TObject *Sender, WORD &Key, TShift
                 if((LocStr.Length() >= 3) && (LocStr[1] >= '0') && (LocStr[1] <= '9') && (LocStr[2] >= '0') && (LocStr[2] <= '9') && (LocStr[3] == ':'))
                 {
                     Screen->Cursor = TCursor(-2); // Arrow
-                    ShowMessage("Location name can't begin with 'digit-digit-colon' as that is treated as the start of a time entry");
+                    ShowLocalizedMessage(L"error.location.time_prefix", MB_OK | MB_ICONWARNING);
                     Level1Mode = TrackMode;
                     SetLevel1Mode(51);
                     Level2TrackMode = AddLocationName;
@@ -1757,7 +2345,7 @@ void __fastcall TInterface::LocationNameKeyUp(TObject *Sender, WORD &Key, TShift
                 if(LocStr.Length() > 50)
                 {
                     Screen->Cursor = TCursor(-2); // Arrow
-                    ShowMessage("Location name too long, 50 characters maximum");
+                    ShowLocalizedMessage(L"error.location.too_long", MB_OK | MB_ICONWARNING);
                     Level1Mode = TrackMode;
                     SetLevel1Mode(122);
                     Level2TrackMode = AddLocationName;
@@ -1774,9 +2362,9 @@ void __fastcall TInterface::LocationNameKeyUp(TObject *Sender, WORD &Key, TShift
                     if(((Ch < 32) && (Ch >= 0)) || (Ch == ',') || (Ch == ';'))
                     {
                         Screen->Cursor = TCursor(-2); // Arrow
-                        ShowMessage(
+                        ShowLocalizedMessage(
 //                            "Location name contains one or more invalid characters, must be alphanumeric, brackets, space, full stop, colon, inverted comma, '-', '+', '/' or '&&'"); //changed at v2.16.0 to allow extended characters in location names
-                            "Location name contains one or more invalid characters - must not contain control characters, ';' or ','");
+                            L"error.location.invalid_characters", MB_OK | MB_ICONWARNING);
                         Level1Mode = TrackMode;
                         SetLevel1Mode(52);
                         Level2TrackMode = AddLocationName;
@@ -1788,7 +2376,7 @@ void __fastcall TInterface::LocationNameKeyUp(TObject *Sender, WORD &Key, TShift
                 if(LocStr == "cdt") // this has Time:Command which could be confused with Time:Loc
                 {
                     Screen->Cursor = TCursor(-2); // Arrow
-                    ShowMessage("Location name cannot be 'cdt', this name would interfere with the timetable");
+                    ShowLocalizedMessage(L"error.location.reserved_cdt", MB_OK | MB_ICONWARNING);
                     Level1Mode = TrackMode;
                     SetLevel1Mode(53);
                     Level2TrackMode = AddLocationName;
@@ -1890,13 +2478,13 @@ void __fastcall TInterface::LengthOKButtonClick(TObject *Sender)
         }
         if(((Dist != -1) && (DistanceStr.Length() > 6)) || ((SpeedLimit != -1) && (SpeedStr.Length() > 6)))
         {
-            ShowMessage("One or more entries too long");
+            ShowLocalizedMessage(L"error.track_values.too_long", MB_OK | MB_ICONWARNING);
             Utilities->CallLogPop(11);
             return;
         }
         if((DistanceStr == "") || (SpeedStr == ""))
         {
-            ShowMessage("One or more entries blank");
+            ShowLocalizedMessage(L"error.track_values.blank", MB_OK | MB_ICONWARNING);
             Utilities->CallLogPop(12);
             return;
         }
@@ -1906,7 +2494,7 @@ void __fastcall TInterface::LengthOKButtonClick(TObject *Sender)
             {
                 if((DistanceStr[x] < '0') || (DistanceStr[x] > '9'))
                 {
-                    ShowMessage("Track length value must be a positive whole number, or blank for no change");
+                    ShowLocalizedMessage(L"error.track_values.length_or_blank", MB_OK | MB_ICONWARNING);
                     Utilities->CallLogPop(1415);
                     return;
                 }
@@ -1918,7 +2506,7 @@ void __fastcall TInterface::LengthOKButtonClick(TObject *Sender)
             {
                 if((DistanceStr[x] < '0') || (DistanceStr[x] > '9'))
                 {
-                    ShowMessage("Distance must be a positive whole number");
+                    ShowLocalizedMessage(L"error.track_values.distance_integer", MB_OK | MB_ICONWARNING);
                     Utilities->CallLogPop(13);
                     return;
                 }
@@ -1930,7 +2518,7 @@ void __fastcall TInterface::LengthOKButtonClick(TObject *Sender)
             {
                 if((SpeedStr[x] < '0') || (SpeedStr[x] > '9'))
                 {
-                    ShowMessage("Speed limit must be a positive whole number, or blank for no change");
+                    ShowLocalizedMessage(L"error.track_values.speed_or_blank", MB_OK | MB_ICONWARNING);
                     Utilities->CallLogPop(1416);
                     return;
                 }
@@ -1942,7 +2530,7 @@ void __fastcall TInterface::LengthOKButtonClick(TObject *Sender)
             {
                 if((SpeedStr[x] < '0') || (SpeedStr[x] > '9'))
                 {
-                    ShowMessage("Speed limit must be a positive whole number, or 'Mixed'");
+                    ShowLocalizedMessage(L"error.track_values.speed_or_mixed", MB_OK | MB_ICONWARNING);
                     Utilities->CallLogPop(14);
                     return;
                 }
@@ -1966,7 +2554,7 @@ void __fastcall TInterface::LengthOKButtonClick(TObject *Sender)
         if(((Dist != -1) && (Dist < 10)) || ((SpeedLimit != -1) && (SpeedLimit < 10)) || ((SpeedLimit != -1) && (SpeedLimit > TTrain::MaximumSpeedLimit)))
         // new limiting values for v0.6 (used only to fail at either value 0); added TTrain::MaxSpeedLimit at v2.1.0
         {
-            ShowMessage("Lengths must be 10m or more, and speeds must be between 10km/h and 400km/h"); // changed at v2.1.0 to limit max speed
+            ShowLocalizedMessage(L"error.track_values.range", MB_OK | MB_ICONWARNING); // changed at v2.1.0 to limit max speed
             Utilities->CallLogPop(15);
             return;
         }
@@ -1997,7 +2585,7 @@ void __fastcall TInterface::LengthOKButtonClick(TObject *Sender)
             {
                 if(!TooShortMessageSentFlag)  //added at v2.9.1
                 {
-                    ShowMessage("Note: Named location elements are quite short. If they are too short the simulation might be too unrealistic.\n\nThis message will not be shown again.");
+                    ShowLocalizedMessage(L"warning.track_values.named_location_short", MB_OK | MB_ICONWARNING);
                     TooShortMessageSentFlag = true;   //added at v2.9.1
                 }
             }
@@ -2005,7 +2593,7 @@ void __fastcall TInterface::LengthOKButtonClick(TObject *Sender)
             {
                 if(!TooLongMessageSentFlag)   //added at v2.9.1
                 {
-                    ShowMessage("Note: Named location elements are quite long. If they are too long the simulation might be too unrealistic.\n\nThis message will not be shown again.");
+                    ShowLocalizedMessage(L"warning.track_values.named_location_long", MB_OK | MB_ICONWARNING);
                     TooLongMessageSentFlag = true;   //added at v2.9.1
                 }
             }
@@ -2448,7 +3036,7 @@ void __fastcall TInterface::AddPrefDirButtonClick(TObject *Sender)
         Utilities->CallLog.push_back(Utilities->TimeStamp() + ",AddPrefDirButtonClick");
         if(ConstructPrefDir->PrefDirSize() == 0)
         {
-            ShowMessage("No preferred direction selection");
+            ShowLocalizedMessage(L"error.preferred_direction.no_selection", MB_OK | MB_ICONWARNING);
             Utilities->CallLogPop(22);
             return;
         }
@@ -2477,7 +3065,10 @@ void __fastcall TInterface::DeleteAllPrefDirButtonClick(TObject *Sender)
         Utilities->CallLog.push_back(Utilities->TimeStamp() + ",DeleteAllPrefDirButtonClick");
         TMsgDlgButtons Buttons;
         Buttons << mbYes << mbNo;
-        if(MessageDlg("Do you really want to clear all preferred directions?", mtWarning, Buttons, 0) == mrNo)
+        if(MessageDlg(LocalizedText(
+                L"message.preferred_direction.clear_all_confirm",
+                L"Do you really want to clear all preferred directions?"),
+                mtWarning, Buttons, 0) == mrNo)
         {
             Utilities->CallLogPop(24);
             return;
@@ -2600,14 +3191,13 @@ void __fastcall TInterface::OperateMultiplayerMenuItemClick(TObject *Sender)
         Utilities->CallLog.push_back(Utilities->TimeStamp() + ",OperateMultiplayerMenuItemClick");
         if(!Track->IsTrackFinished())
         {
-            ShowMessage("The railway must be complete before multiplayer operation can begin.");
+            ShowLocalizedMessage(L"error.multiplayer.railway_incomplete", MB_OK | MB_ICONWARNING);
             Utilities->CallLogPop(1801);
             return;
         }
         if(!TrainController->TrainDataVector.empty() || TimetableTitle != "")
         {
-            ShowMessage("Operate (Multiplayer) is for Live WTT operation without a conventional timetable. "
-                        "Clear or reload the railway without a timetable first.");
+            ShowLocalizedMessage(L"error.multiplayer.timetable_loaded", MB_OK | MB_ICONWARNING);
             Utilities->CallLogPop(1802);
             return;
         }
@@ -3483,11 +4073,11 @@ void __fastcall TInterface::AutoSigsButtonClick(TObject *Sender)
         InfoPanel->Visible = true;
         if(Level2OperMode == PreStart)
         {
-            InfoPanel->Caption = "PRE-START:  Select AUTOMATIC SIGNAL ROUTE start signal, or left click points to change manually";
+            InfoPanel->Caption = Localization != NULL ? Localization->Text(L"status.prestart.select_automatic_route") : L"PRE-START: Select AUTOMATIC SIGNAL ROUTE start signal, or left click points to change manually";
         }
         else
         {
-            InfoPanel->Caption = "OPERATING:  Select AUTOMATIC SIGNAL ROUTE start signal, or left click points to change manually";
+            InfoPanel->Caption = Localization != NULL ? Localization->Text(L"status.operating.select_automatic_route") : L"OPERATING: Select AUTOMATIC SIGNAL ROUTE start signal, or left click points to change manually";
         }
         InfoCaptionStore = InfoPanel->Caption;
         AutoRouteStartMarker->PlotOriginal(1, Display); // if overlay not plotted will ignore
@@ -3524,11 +4114,11 @@ void __fastcall TInterface::SigAutoNonConsecButtonClick(TObject *Sender)
         InfoPanel->Visible = true;
         if(Level2OperMode == PreStart)
         {
-            InfoPanel->Caption = "PRE-START:  Select AUTOMATIC SIGNAL ROUTE start signal, or left click points to change manually";
+            InfoPanel->Caption = Localization != NULL ? Localization->Text(L"status.prestart.select_automatic_route") : L"PRE-START: Select AUTOMATIC SIGNAL ROUTE start signal, or left click points to change manually";
         }
         else
         {
-            InfoPanel->Caption = "OPERATING:  Select AUTOMATIC SIGNAL ROUTE start signal, or left click points to change manually";
+            InfoPanel->Caption = Localization != NULL ? Localization->Text(L"status.operating.select_automatic_route") : L"OPERATING: Select AUTOMATIC SIGNAL ROUTE start signal, or left click points to change manually";
         }
         InfoCaptionStore = InfoPanel->Caption;
         AutoRouteStartMarker->PlotOriginal(46, Display); // if overlay not plotted will ignore
@@ -3565,11 +4155,11 @@ void __fastcall TInterface::SigPrefConsecButtonClick(TObject *Sender)
         InfoPanel->Visible = true;
         if(Level2OperMode == PreStart)
         {
-            InfoPanel->Caption = "PRE-START:  Select PREFERRED ROUTE start signal, or left click points to change manually";
+            InfoPanel->Caption = Localization != NULL ? Localization->Text(L"status.prestart.select_preferred_route") : L"PRE-START: Select PREFERRED ROUTE start signal, or left click points to change manually";
         }
         else
         {
-            InfoPanel->Caption = "OPERATING:  Select PREFERRED ROUTE start signal, or left click points to change manually";
+            InfoPanel->Caption = Localization != NULL ? Localization->Text(L"status.operating.select_preferred_route") : L"OPERATING: Select PREFERRED ROUTE start signal, or left click points to change manually";
         }
         InfoCaptionStore = InfoPanel->Caption;
         AutoRouteStartMarker->PlotOriginal(43, Display); // if overlay not plotted will ignore
@@ -3606,11 +4196,11 @@ void __fastcall TInterface::SigPrefNonConsecButtonClick(TObject *Sender)
         InfoPanel->Visible = true;
         if(Level2OperMode == PreStart)
         {
-            InfoPanel->Caption = "PRE-START:  Select PREFERRED ROUTE start signal, or left click points to change manually";
+            InfoPanel->Caption = Localization != NULL ? Localization->Text(L"status.prestart.select_preferred_route") : L"PRE-START: Select PREFERRED ROUTE start signal, or left click points to change manually";
         }
         else
         {
-            InfoPanel->Caption = "OPERATING:  Select PREFERRED ROUTE start signal, or left click points to change manually";
+            InfoPanel->Caption = Localization != NULL ? Localization->Text(L"status.operating.select_preferred_route") : L"OPERATING: Select PREFERRED ROUTE start signal, or left click points to change manually";
         }
         InfoCaptionStore = InfoPanel->Caption;
         AutoRouteStartMarker->PlotOriginal(4, Display); // if overlay not plotted will ignore
@@ -3654,11 +4244,11 @@ void __fastcall TInterface::UnrestrictedButtonClick(TObject *Sender)
         InfoPanel->Visible = true;
         if(Level2OperMode == PreStart)
         {
-            InfoPanel->Caption = "PRE-START:  Select UNRESTRICTED ROUTE start location, or left click points to change manually";
+            InfoPanel->Caption = Localization != NULL ? Localization->Text(L"status.prestart.select_unrestricted_route") : L"PRE-START: Select UNRESTRICTED ROUTE start location, or left click points to change manually";
         }
         else
         {
-            InfoPanel->Caption = "OPERATING:  Select UNRESTRICTED ROUTE start location, or left click points to change manually";
+            InfoPanel->Caption = Localization != NULL ? Localization->Text(L"status.operating.select_unrestricted_route") : L"OPERATING: Select UNRESTRICTED ROUTE start location, or left click points to change manually";
         }
         InfoCaptionStore = InfoPanel->Caption;
         AutoRouteStartMarker->PlotOriginal(7, Display); // if overlay not plotted will ignore
@@ -3682,7 +4272,9 @@ void __fastcall TInterface::RouteCancelButtonClick(TObject *Sender)
         Utilities->CallLog.push_back(Utilities->TimeStamp() + ",RouteCancelButtonClick");
         RouteCancelFlag = true;
         InfoPanel->Visible = true;
-        InfoPanel->Caption = "ROUTE CANCELLING:  Right click on truncate element, first element to cancel (anywhere else to skip)";
+        InfoPanel->Caption = LocalizedText(
+            L"status.route.cancelling",
+            L"ROUTE CANCELLING: Right click the truncation element or first element to cancel; click elsewhere to skip.");
         RouteCancelButton->Enabled = false;
         AutoRouteStartMarker->PlotOriginal(32, Display); // if overlay not plotted will ignore
         SigRouteStartMarker->PlotOriginal(33, Display); // if overlay not plotted will ignore
@@ -3838,7 +4430,9 @@ void __fastcall TInterface::LoadRailwayMenuItemClick(TObject* Sender)
         Utilities->CallLog.push_back(Utilities->TimeStamp() + ",LoadRailwayMenuItemClick");
         // LoadRailwayDialog->Filter = "Development file (*.dev)|*.dev|Railway file (*.rly)|*.rly"; //as was
         // changed at v2.0.0 (Embarcadero change) to show all files together
-        LoadRailwayDialog->Filter = "Railway file (*.rly or *.dev)|*.rly; *.dev";
+        LoadRailwayDialog->Filter = Localization != NULL
+            ? Localization->Text(L"dialog.filter.railway")
+            : UnicodeString(L"Railway files (*.rly;*.dev)|*.rly;*.dev");
         if (LoadRailwayDialog->Execute())
         {
             if (LoadRailwayDialog->InitialDir != TPath::GetDirectoryName(LoadRailwayDialog->FileName)) // new at v2.6.0 to retain a new directory
@@ -3869,7 +4463,16 @@ void __fastcall TInterface::LoadRailwayMenuItemClick(TObject* Sender)
     }
     catch (const Exception &e) //made a non-error catch at v2.14.0 following Albie Vowles error of 15/12/22
     {
-        TrainController->StopTTClockMessage(134, "Railway file failed to load - is the latest program version in use?\nIf so then the file may be corrupt.\n\nError message: " + e.Message);
+        const UnicodeString Message = Localization != NULL
+            ? Localization->Format(
+                L"error.railway.load_failed",
+                std::vector<RailOSLocalization::TFormatArgument>{
+                    RailOSLocalization::TFormatArgument(L"details", e.Message)})
+            : UnicodeString(L"Railway file failed to load. Error message: ") + e.Message;
+        const UnicodeString Title = Localization != NULL
+            ? Localization->Text(L"app.title") : UnicodeString(L"Railway");
+        ::MessageBoxW(Handle, Message.c_str(), Title.c_str(),
+                      MB_OK | MB_ICONERROR);
         Screen->Cursor = TCursor(-2); // Arrow;
         Utilities->CallLogPop(2551);
         //        ErrorLog(17, e.Message);
@@ -3975,7 +4578,7 @@ void TInterface::LoadRailway(int Caller, AnsiString LoadFileName)
                 {
                     if(!(Track->IsReadyForOperation(false)))
                     {
-                        ShowMessage("Railway not ready for operation so unable to load as a .rly file.  Loading as a new railway under development");
+                        ShowLocalizedMessage(L"message.railway.not_ready_rly", MB_OK | MB_ICONWARNING);
                         SavedFileName = "";
                         RlyFile = false;
                         RailwayTitle = "";
@@ -4017,13 +4620,34 @@ void TInterface::LoadRailway(int Caller, AnsiString LoadFileName)
         } // if(VecFile)
         else
         {
-            ShowMessage("File open failed prior to load");
+            const UnicodeString Message = Localization != NULL
+                ? Localization->Format(
+                    L"error.file.open_failed",
+                    std::vector<RailOSLocalization::TFormatArgument>{
+                        RailOSLocalization::TFormatArgument(
+                            L"fileName", UnicodeString(LoadFileName))})
+                : UnicodeString(L"Could not open ") + UnicodeString(LoadFileName) + L".";
+            const UnicodeString Title = Localization != NULL
+                ? Localization->Text(L"app.title") : UnicodeString(L"Railway");
+            ::MessageBoxW(Handle, Message.c_str(), Title.c_str(),
+                          MB_OK | MB_ICONERROR);
         }
         Screen->Cursor = TCursor(-2); // Arrow
     } // if(FileIntegrityCheck(LoadRailwayDialog->FileName.c_str()))
     else
     {
-        ShowMessage("File integrity check failed - unable to load " + LoadFileName + ". Retry using the latest program version.  If that fails and the file exists and is spelled correctly then it is probably corrupt.");
+        const UnicodeString Message = Localization != NULL
+            ? Localization->Format(
+                L"error.railway.integrity_failed",
+                std::vector<RailOSLocalization::TFormatArgument>{
+                    RailOSLocalization::TFormatArgument(
+                        L"fileName", UnicodeString(LoadFileName))})
+            : UnicodeString(L"The railway file failed its integrity check: ") +
+                  UnicodeString(LoadFileName);
+        const UnicodeString Title = Localization != NULL
+            ? Localization->Text(L"app.title") : UnicodeString(L"Railway");
+        ::MessageBoxW(Handle, Message.c_str(), Title.c_str(),
+                      MB_OK | MB_ICONERROR);
     }   //message clarified at v2.14.0
     session_api_->write_string("railway_file", LoadRailwayDialog->FileName); // API v1.2
     session_api_->find_metadata_file(); // API v1.2
@@ -4649,7 +5273,7 @@ void __fastcall TInterface::CreateTimetableMenuItemClick(TObject *Sender)
         HighlightPanel->Visible = false;
         TimetablePanel->Visible = true;
         TimetablePanel->BringToFront(); // in case SaveRailway button visible, want it hidden else obscures the panel text
-        Modifier->load_graphic(ShowHideTTButton->Glyph, "Hide");
+        SetTimetableVisibilityButton(false);
         OneEntryTimetableMemo->Clear();
         AllEntriesTTListBox->Clear();
         TTStartTimeBox->Text = "";
@@ -4664,10 +5288,14 @@ void __fastcall TInterface::CreateTimetableMenuItemClick(TObject *Sender)
         TTEntryChangedFlag = false;
         TimetableChangedInAZOrderFlag = false;
         TimetableChangedInTimeOrderFlag = false;
-        AZOrderButton->Caption = AnsiString("A-Z Order");
-        AZOrderButton->Hint = AnsiString("Arrange services in alphabetical order       Toggle with Shift+ Z");
-        TimeOrderButton->Caption = AnsiString("Time Order");
-        TimeOrderButton->Hint = AnsiString("Arrange services in chronological (time) order       Toggle with Shift+ Y");
+        AZOrderButton->Caption = AnsiString(Localization->Text(L"timetable.action.az_order"));
+        AZOrderButton->Hint = AnsiString(LocalizedText(
+            L"hint.timetable.alphabetical_order",
+            L"Arrange services in alphabetical order; toggle with Shift+Z"));
+        TimeOrderButton->Caption = AnsiString(Localization->Text(L"timetable.action.time_order"));
+        TimeOrderButton->Hint = AnsiString(LocalizedText(
+            L"hint.timetable.chronological_order",
+            L"Arrange services in chronological order; toggle with Shift+Y"));
         CopiedEntryFlag = false;
         NewEntryInPreparationFlag = false;
         CopiedEntryStr = "";
@@ -4694,7 +5322,7 @@ void __fastcall TInterface::CreateTimetableMenuItemClick(TObject *Sender)
         Track->ActiveTrackElementNameMapCompiledFlag = true;
         if(!(Track->ActiveTrackElementNameMap.empty()))
         {
-            LocationNameComboBox->Text = "Location names";
+            LocationNameComboBox->Text = Localization->Text(L"timetable.editor.locations");
 // new version at beta v0.2b
             for(TTrack::TActiveTrackElementNameIterator ATENIT = Track->ActiveTrackElementNameMap.begin(); ATENIT != Track->ActiveTrackElementNameMap.end();
                 ATENIT++)
@@ -4731,7 +5359,7 @@ void __fastcall TInterface::CreateTimetableMenuItemClick(TObject *Sender)
         }
         else
         {
-            LocationNameComboBox->Text = "No locations (listed when a railway with names is loaded)";
+            LocationNameComboBox->Text = Localization->Text(L"timetable.editor.no_locations");
         }
         Level1Mode = TimetableMode;
         SetLevel1Mode(82);
@@ -4755,7 +5383,9 @@ void __fastcall TInterface::EditTimetableMenuItemClick(TObject *Sender)
         TrainController->LogEvent("EditTimetableMenuItemClick");
         Utilities->CallLog.push_back(Utilities->TimeStamp() + ",EditTimetableMenuItemClick");
         SigImagePanel->Visible = false; // stop panel showing while waiting for name entry
-        TimetableDialog->Filter = "Timetable file (*.ttb)|*ttb";
+        TimetableDialog->Filter = Localization != NULL
+            ? Localization->Text(L"dialog.filter.timetable")
+            : L"Timetable files (*.ttb)|*.ttb";
         CreateEditTTFileName = "";
         TimetableEditVector.clear();
         TimetableEditPanel->Visible = true;
@@ -4763,7 +5393,7 @@ void __fastcall TInterface::EditTimetableMenuItemClick(TObject *Sender)
         HighlightPanel->Visible = false;
         TimetablePanel->Visible = true;
         TimetablePanel->BringToFront(); // in case SaveRailway button visible, want it hidden else obscures the panel text
-        Modifier->load_graphic(ShowHideTTButton->Glyph, "Hide");
+        SetTimetableVisibilityButton(false);
         OneEntryTimetableMemo->Clear();
         AllEntriesTTListBox->Clear();
         TTStartTimeBox->Text = "";
@@ -4798,7 +5428,7 @@ void __fastcall TInterface::EditTimetableMenuItemClick(TObject *Sender)
                     if((c > 0) && (c < 32) && (c != 13) && (c != 10)) //added (c > 0) & dropped (c != 0) at v2.17.0 as extended characters treated as negative
 //                    if((c < 32) && (c >= 1)) //have to allow NULLs - dropped at v2.16.1 as prevented CRLF which is ok so used condition above
                     {
-                        ShowMessage("Timetable file contains invalid control characters");
+                        ShowLocalizedMessage(L"error.timetable.invalid_control_characters");
                         TTBLFile.close();
                         Utilities->CallLogPop(1612);
                         return;
@@ -4809,7 +5439,11 @@ void __fastcall TInterface::EditTimetableMenuItemClick(TObject *Sender)
             }
             else
             {
-                ShowMessage("Failed to open timetable file " + CreateEditTTFileName + ", make sure it's spelled correctly, it exists and isn't open in another application");
+                ShowLocalizedMessage(
+                    L"error.timetable.open_failed_path",
+                    std::vector<RailOSLocalization::TFormatArgument>{
+                        RailOSLocalization::TFormatArgument(
+                            L"path", UnicodeString(CreateEditTTFileName))});
                 Utilities->CallLogPop(1597);
                 return;
             }
@@ -4825,10 +5459,14 @@ void __fastcall TInterface::EditTimetableMenuItemClick(TObject *Sender)
                 TTEntryChangedFlag = false;
                 TimetableChangedInAZOrderFlag = false;
                 TimetableChangedInTimeOrderFlag = false;
-                AZOrderButton->Caption = AnsiString("A-Z Order");
-                AZOrderButton->Hint = AnsiString("Arrange services in alphabetical order       Toggle with Shift+ Z");
-                TimeOrderButton->Caption = AnsiString("Time Order");
-                TimeOrderButton->Hint = AnsiString("Arrange services in chronological (time) order       Toggle with Shift+ Y");
+                AZOrderButton->Caption = AnsiString(Localization->Text(L"timetable.action.az_order"));
+                AZOrderButton->Hint = AnsiString(LocalizedText(
+                    L"hint.timetable.alphabetical_order",
+                    L"Arrange services in alphabetical order; toggle with Shift+Z"));
+                TimeOrderButton->Caption = AnsiString(Localization->Text(L"timetable.action.time_order"));
+                TimeOrderButton->Hint = AnsiString(LocalizedText(
+                    L"hint.timetable.chronological_order",
+                    L"Arrange services in chronological order; toggle with Shift+Y"));
                 NewEntryInPreparationFlag = false;
                 CopiedEntryStr = "";
                 CopiedEntryFlag = false;
@@ -4909,7 +5547,7 @@ void __fastcall TInterface::EditTimetableMenuItemClick(TObject *Sender)
         Track->ActiveTrackElementNameMapCompiledFlag = true;
         if(!(Track->ActiveTrackElementNameMap.empty()))
         {
-            LocationNameComboBox->Text = "Location names";
+            LocationNameComboBox->Text = Localization->Text(L"timetable.editor.locations");
 // new version for beta v0.2b
             for(TTrack::TActiveTrackElementNameIterator ATENIT = Track->ActiveTrackElementNameMap.begin(); ATENIT != Track->ActiveTrackElementNameMap.end();
                 ATENIT++)
@@ -4921,7 +5559,7 @@ void __fastcall TInterface::EditTimetableMenuItemClick(TObject *Sender)
         }
         else
         {
-            LocationNameComboBox->Text = "No locations (listed when a railway with names is loaded)";
+            LocationNameComboBox->Text = Localization->Text(L"timetable.editor.no_locations");
         }
         Level1Mode = TimetableMode;
         SetLevel1Mode(83);
@@ -4945,19 +5583,22 @@ void __fastcall TInterface::ShowHideTTButtonClick(TObject *Sender)
         TrainController->LogEvent("ShowHideTTButtonClick");
         if(TimetableEditPanel->Visible)
         {
-            Modifier->load_graphic(ShowHideTTButton->Glyph, "Show");
+            SetTimetableVisibilityButton(true);
             TimetableEditPanel->Visible = false;
             TrainController->TTEditPanelVisible = false; // added at v2.6.0 for two location message
-            ShowHideTTButton->Hint = "Show the timetable editor          Shift S";
+            ShowHideTTButton->Hint = LocalizedText(
+                L"hint.timetable.show_editor", L"Show the timetable editor (Shift+S)");
 // InfoPanel->Visible = false;                          //changed at v1.3.0 to make it clearer that still in TT mode
-            InfoPanel->Caption = "Timetable mode: editor hidden"; // as above
+            InfoPanel->Caption = LocalizedText(
+                L"status.timetable.editor_hidden", L"Timetable mode: editor hidden"); // as above
         }
         else
         {
-            Modifier->load_graphic(ShowHideTTButton->Glyph, "Hide");
+            SetTimetableVisibilityButton(false);
             TimetableEditPanel->Visible = true;
             TrainController->TTEditPanelVisible = true; // added at v2.6.0 for two location message
-            ShowHideTTButton->Hint = "Hide the timetable editor to see the railway          Shift H";
+            ShowHideTTButton->Hint = LocalizedText(
+                L"hint.timetable.hide_editor", L"Hide the timetable editor to see the railway (Shift+H)");
             Level1Mode = TimetableMode;
             SetLevel1Mode(124);
         }
@@ -5116,7 +5757,7 @@ void __fastcall TInterface::AddMinsButtonClick(TObject *Sender)
                     }
                     if(Hrs > 95)
                     {
-                        ShowMessage("One or more times excessive, not permitted to exceed 95 hours");
+                        ShowLocalizedMessage(L"error.timetable.time_over_95_hours", MB_OK | MB_ICONWARNING);
                         Utilities->CallLogPop(1650);
                         return;
                     }
@@ -5200,7 +5841,7 @@ void __fastcall TInterface::SubMinsButtonClick(TObject *Sender)
                     }
                     if(Hrs < 0)
                     {
-                        ShowMessage("One or more times are now before 00:00, this is not permitted");
+                        ShowLocalizedMessage(L"error.timetable.time_before_zero", MB_OK | MB_ICONWARNING);
                         Utilities->CallLogPop(1660);
                         return;
                     }
@@ -5304,7 +5945,7 @@ void __fastcall TInterface::InvertTTEntryButtonClick(TObject *Sender) //added at
         if(!TrainController->ProcessOneTimetableEntry(7, Count, *TTCurrentEntryIterator, EndOfFile, FinalCallFalse, GiveMessagesFalse, CheckLocationsExistInRailwayFalse))
         // return true for success
         {
-            ShowMessage("There seem to be one or more errors in the syntax for the selected entry.\n\nPlease correct before inverting. ");
+            ShowLocalizedMessage(L"error.timetable.invert.syntax", MB_OK | MB_ICONWARNING);
             Utilities->CallLogPop(2560);
             return;
         }
@@ -5642,13 +6283,7 @@ PasteTTEntryButton->Click(); //paste it after the current entry
 
             if(!InvertTTEntryMessageSent)
             {
-                ShowMessage("The events in the highlighted service will be listed in reverse order and pasted and highlighted as the next entry. "
-                    "Train data, transit and dwell times match the current entry but the start time is 00:00, ready to be adjusted using the 'Add mins' function "
-                    "with a value corresponding to the required start time in minutes.\n\nService reference, description, start, finish and repeat "
-                    "commands and linked service references remain to be added (indicated by '<...>'), and if this is to be a follow-on service then "
-                    "the train data must be removed.\n\nIf train descriptions or maximum speeds have been changed then the values will probably need to be "
-                    "amended to suit the inverted timetable.\n\nNote that if any minimum dwell times have been added to the original service then these will "
-                    "be stripped off and should be added again if required.\n\nThis message will not be shown again.");
+                ShowLocalizedMessage(L"message.timetable.invert.explanation", MB_OK | MB_ICONINFORMATION);
                 InvertTTEntryMessageSent = true;
             }
 
@@ -5940,11 +6575,11 @@ void __fastcall TInterface::SaveTTEntryButtonClick(TObject *Sender)
                                                    // CompileAllEntriesMemoAndSetIterators if it appears after the start time
                                                    // and before a blank line or end of file, so the syntax check will work OK
         }
-        if(AZOrderButton->Caption == AnsiString("Original Order"))
+        if(AZOrderButton->Caption == AnsiString(Localization->Text(L"timetable.action.original_order")))
         {
             TimetableChangedInAZOrderFlag = true;
         }
-        if(TimeOrderButton->Caption == AnsiString("Original Order"))
+        if(TimeOrderButton->Caption == AnsiString(Localization->Text(L"timetable.action.original_order")))
         {
             TimetableChangedInTimeOrderFlag = true;
         }
@@ -6043,20 +6678,20 @@ void __fastcall TInterface::SaveTTButtonClick(TObject *Sender)
         Utilities->CallLog.push_back(Utilities->TimeStamp() + ",SaveTTButtonClick");
         if(TimetableEditVector.empty())
         {
-            ShowMessage("Timetable is empty, can't save an empty timetable");
+            ShowLocalizedMessage(L"error.timetable.empty_save", MB_OK | MB_ICONWARNING);
             Utilities->CallLogPop(1685);
             return;
         }
-        if(AZOrderButton->Caption == AnsiString("Original Order")) //new at v2.15.1
+        if(AZOrderButton->Caption == AnsiString(Localization->Text(L"timetable.action.original_order"))) //new at v2.15.1
         {
-            UnicodeString MessageStr =
-                "This will save the timetable in alphabetical order and the original order will be lost.  If this is what is required "
-                "click 'YES' and this warning will not be shown again, but if it isn't click 'NO'.\n\nIf a new entry has been created it can "
-                "be copied (to avoid losing it) before reverting to the original order and then it can be pasted and saved.\n\n"
-                "If the alphabetical order is saved it will become the new original order.";
+            UnicodeString MessageStr = LocalizedText(
+                L"message.timetable.save_alphabetical_confirm",
+                L"This will save the timetable in alphabetical order and the original order will be lost. Continue?");
             if(!TTAZSaveWarningNotRequired)
             {
-                int button = Application->MessageBox(MessageStr.c_str(), L"Please Note:", MB_YESNO | MB_ICONWARNING);
+                int button = ::MessageBoxW(Handle, MessageStr.c_str(),
+                    LocalizedText(L"app.title", L"Railway").c_str(),
+                    MB_YESNO | MB_ICONWARNING);
                 if(button == IDNO)
                 {
                     Utilities->CallLogPop(2625);
@@ -6065,17 +6700,17 @@ void __fastcall TInterface::SaveTTButtonClick(TObject *Sender)
                 TTAZSaveWarningNotRequired = true;
             }
         }
-        AZOrderButton->Caption = AnsiString("A-Z Order");
-        if(TimeOrderButton->Caption == AnsiString("Original Order")) //new at v2.18.0
+        AZOrderButton->Caption = AnsiString(Localization->Text(L"timetable.action.az_order"));
+        if(TimeOrderButton->Caption == AnsiString(Localization->Text(L"timetable.action.original_order"))) //new at v2.18.0
         {
-            UnicodeString MessageStr =
-                "This will save the timetable in chronological (time) order and the original order will be lost.  If this is what is required "
-                "click 'YES' and this warning will not be shown again, but if it isn't click 'NO'.\n\nIf a new entry has been created it can "
-                "be copied (to avoid losing it) before reverting to the original order and then it can be pasted and saved.\n\n"
-                "If the chronological (time) order is saved it will become the new original order.";
+            UnicodeString MessageStr = LocalizedText(
+                L"message.timetable.save_chronological_confirm",
+                L"This will save the timetable in chronological order and the original order will be lost. Continue?");
             if(!TTTimeSaveWarningNotRequired)
             {
-                int button = Application->MessageBox(MessageStr.c_str(), L"Please Note:", MB_YESNO | MB_ICONWARNING);
+                int button = ::MessageBoxW(Handle, MessageStr.c_str(),
+                    LocalizedText(L"app.title", L"Railway").c_str(),
+                    MB_YESNO | MB_ICONWARNING);
                 if(button == IDNO)
                 {
                     Utilities->CallLogPop(2690);
@@ -6084,7 +6719,7 @@ void __fastcall TInterface::SaveTTButtonClick(TObject *Sender)
                 TTTimeSaveWarningNotRequired = true;
             }
         }
-        TimeOrderButton->Caption = AnsiString("Time Order");
+        TimeOrderButton->Caption = AnsiString(Localization->Text(L"timetable.action.time_order"));
         std::ofstream TTBLFile;
         if(CreateEditTTFileName != "")
         {
@@ -6144,7 +6779,12 @@ void __fastcall TInterface::SaveTTButtonClick(TObject *Sender)
         }
         else
         {
-            ShowMessage(CreateEditTTFileName + " failed to open, ensure not already open in another application");
+            ShowLocalizedMessage(
+                L"error.file.open_failed",
+                std::vector<RailOSLocalization::TFormatArgument>{
+                    RailOSLocalization::TFormatArgument(
+                        L"fileName", UnicodeString(CreateEditTTFileName))},
+                MB_OK | MB_ICONERROR);
         }
 //        CompileAllEntriesMemoAndSetIterators(); //added at v2.19.1 - this and next line highlight the first version name entry [dropped when
 //        TTCurrentEntryIterator = TimetableEditVector.begin();  version no. inclusion dropped]
@@ -6169,7 +6809,7 @@ void __fastcall TInterface::SaveTTAsButtonClick(TObject *Sender)
         Utilities->CallLog.push_back(Utilities->TimeStamp() + ",SaveTTAsButtonClick");
         if(TimetableEditVector.empty())
         {
-            ShowMessage("Timetable is empty, can't save an empty timetable");
+            ShowLocalizedMessage(L"error.timetable.empty_save", MB_OK | MB_ICONWARNING);
             Utilities->CallLogPop(1686);
             return;
         }
@@ -6224,7 +6864,12 @@ void __fastcall TInterface::SaveTTAsButtonClick(TObject *Sender)
         }
         else
         {
-            ShowMessage(CreateEditTTFileName + " failed to open, ensure not already open in another application");
+            ShowLocalizedMessage(
+                L"error.file.open_failed",
+                std::vector<RailOSLocalization::TFormatArgument>{
+                    RailOSLocalization::TFormatArgument(
+                        L"fileName", UnicodeString(CreateEditTTFileName))},
+                MB_OK | MB_ICONERROR);
         }
 //        CompileAllEntriesMemoAndSetIterators(); //added at v2.19.1 - this and next line highlight the first version name entry [dropped when
 //        TTCurrentEntryIterator = TimetableEditVector.begin();  version no. inclusion dropped]
@@ -6258,8 +6903,7 @@ void __fastcall TInterface::TTServiceSyntaxCheckButtonClick(TObject *Sender)
         if(TrainController->ProcessOneTimetableEntry(2, Count, *TTCurrentEntryIterator, EndOfFile, FinalCallFalse, GiveMessagesTrue, CheckLocationsExistInRailway))
         // return true for success
         {
-            ShowMessage(
-                "The basic syntax seems OK but this check is very limited.  Other aspects can only be checked by validating the whole timetable with the appropriate railway (.rly) loaded");
+            ShowLocalizedMessage(L"message.timetable.syntax_limited", MB_OK | MB_ICONINFORMATION);
         }
         Level1Mode = TimetableMode;
         SetLevel1Mode(98);
@@ -6304,7 +6948,7 @@ void __fastcall TInterface::ValidateTimetableButtonClick(TObject *Sender)
                 {
                     if(!TwoLocationNamePanel->Visible)  //added at v2.9.1.  If this visible don't override it with another message.
                     {
-                        ShowMessage("Timetable integrity OK");
+                        ShowLocalizedMessage(L"message.timetable.integrity_ok", MB_OK | MB_ICONINFORMATION);
                         TimetableValidFlag = true;
                     }
 // TrainController->TrainDataVector.clear(); keep this so can export a formatted tt
@@ -7610,11 +8254,11 @@ void __fastcall TInterface::LocationNameComboBoxKeyUp(TObject *Sender, WORD &Key
         Utilities->CallLog.push_back(Utilities->TimeStamp() + ",LocationNameComboBoxKeyUp");
         if(!Track->LocationNameMultiMap.empty())
         {
-            LocationNameComboBox->Text = "Location names";
+            LocationNameComboBox->Text = Localization->Text(L"timetable.editor.locations");
         }
         else
         {
-            LocationNameComboBox->Text = "No locations (listed when a railway with names is loaded)";
+            LocationNameComboBox->Text = Localization->Text(L"timetable.editor.no_locations");
         }
         Utilities->CallLogPop(1677);
     }
@@ -7855,7 +8499,7 @@ void __fastcall TInterface::AZOrderButtonClick(TObject *Sender)
         }
         TrainController->LogEvent("AZOrderClick");
         Utilities->CallLog.push_back(Utilities->TimeStamp() + ",AZOrderClick");
-        if(AZOrderButton->Caption == AnsiString("A-Z Order"))
+        if(AZOrderButton->Caption == AnsiString(Localization->Text(L"timetable.action.az_order")))
         {
             TTEVIterator SortStart, SortEnd;
             UnicodeString MessageStr =
@@ -7895,8 +8539,10 @@ void __fastcall TInterface::AZOrderButtonClick(TObject *Sender)
             {
                 TTCurrentEntryIterator = TTStartTimeIterator;
             }
-            AZOrderButton->Caption = AnsiString("Original Order");
-            AZOrderButton->Hint = AnsiString("Arrange services in original order       Toggle with Shift+ Z");
+            AZOrderButton->Caption = AnsiString(Localization->Text(L"timetable.action.original_order"));
+            AZOrderButton->Hint = AnsiString(LocalizedText(
+                L"hint.timetable.original_order_z",
+                L"Arrange services in original order; toggle with Shift+Z"));
         }
         else
         {
@@ -7931,8 +8577,10 @@ void __fastcall TInterface::AZOrderButtonClick(TObject *Sender)
             {
                 TTCurrentEntryIterator = TTStartTimeIterator;
             }
-            AZOrderButton->Caption = AnsiString("A-Z Order");
-            AZOrderButton->Hint = AnsiString("Arrange services in alphabetical order       Toggle with Shift+ Z");
+            AZOrderButton->Caption = AnsiString(Localization->Text(L"timetable.action.az_order"));
+            AZOrderButton->Hint = AnsiString(LocalizedText(
+                L"hint.timetable.alphabetical_order",
+                L"Arrange services in alphabetical order; toggle with Shift+Z"));
         }
 //        TimetableChangedFlag = true;   dropped for v2.11.0
         TimetableValidFlag = false;
@@ -7963,7 +8611,7 @@ void __fastcall TInterface::TimeOrderButtonClick(TObject *Sender)
         }
         TrainController->LogEvent("TimeOrderClick");
         Utilities->CallLog.push_back(Utilities->TimeStamp() + ",TimeOrderClick");
-        if(TimeOrderButton->Caption == AnsiString("Time Order"))
+        if(TimeOrderButton->Caption == AnsiString(Localization->Text(L"timetable.action.time_order")))
         {
             TTEVIterator SortStart, SortEnd;
             UnicodeString MessageStr =
@@ -8106,8 +8754,10 @@ void __fastcall TInterface::TimeOrderButtonClick(TObject *Sender)
             {
                 TTCurrentEntryIterator = TTStartTimeIterator;
             }
-            TimeOrderButton->Caption = AnsiString("Original Order");
-            TimeOrderButton->Hint = AnsiString("Arrange services in original order       Toggle with Shift+ Y");
+            TimeOrderButton->Caption = AnsiString(Localization->Text(L"timetable.action.original_order"));
+            TimeOrderButton->Hint = AnsiString(LocalizedText(
+                L"hint.timetable.original_order_y",
+                L"Arrange services in original order; toggle with Shift+Y"));
         }
         else
         {
@@ -8143,8 +8793,10 @@ void __fastcall TInterface::TimeOrderButtonClick(TObject *Sender)
             {
                 TTCurrentEntryIterator = TTStartTimeIterator;
             }
-            TimeOrderButton->Caption = AnsiString("Time Order");
-            TimeOrderButton->Hint = AnsiString("Arrange services in chronological (time) order       Toggle with Shift+ Y");
+            TimeOrderButton->Caption = AnsiString(Localization->Text(L"timetable.action.time_order"));
+            TimeOrderButton->Hint = AnsiString(LocalizedText(
+                L"hint.timetable.chronological_order",
+                L"Arrange services in chronological order; toggle with Shift+Y"));
         }
 //        TimetableChangedFlag = true;   dropped for v2.11.0
         TimetableValidFlag = false;
@@ -8250,11 +8902,11 @@ void TInterface::TimetableHandler()
         AZOrderButton->Enabled = true;
         TimeOrderButton->Enabled = true;
     }
-    if(AZOrderButton->Caption == "Original Order")
+    if(AZOrderButton->Caption == AnsiString(Localization->Text(L"timetable.action.original_order")))
     {
         TimeOrderButton->Enabled = false;
     }
-    if(TimeOrderButton->Caption == "Original Order")
+    if(TimeOrderButton->Caption == AnsiString(Localization->Text(L"timetable.action.original_order")))
     {
         AZOrderButton->Enabled = false;
     }
@@ -8264,11 +8916,18 @@ void TInterface::TimetableHandler()
     }
     if(CreateEditTTFileName == "")
     {
-        TimetableNameLabel->Caption = "Creating new timetable: not yet saved";
+        TimetableNameLabel->Caption = Localization != NULL
+            ? Localization->Text(L"timetable.editor.creating")
+            : UnicodeString(L"Creating new timetable: not yet saved");
     }
     else
     {
-        TimetableNameLabel->Caption = "Editing timetable: " + CreateEditTTTitle;
+        TimetableNameLabel->Caption = Localization != NULL
+            ? Localization->Format(
+                L"timetable.editor.editing",
+                std::vector<RailOSLocalization::TFormatArgument>{
+                    RailOSLocalization::TFormatArgument(L"title", UnicodeString(CreateEditTTTitle))})
+            : UnicodeString(L"Editing timetable: ") + UnicodeString(CreateEditTTTitle);
     }
     if(TTStartTimeIterator != TimetableEditVector.end()) // Null means start time not yet set
     {
@@ -8300,7 +8959,7 @@ void TInterface::TimetableHandler()
     if(!TTEntryChangedFlag && !NewEntryInPreparationFlag)
     {
         InfoPanel->Visible = true;
-        InfoPanel->Caption = "Select option or change entry";
+        InfoPanel->Caption = Localization->Text(L"timetable.editor.select_prompt");
         if(RailwayTitle != "")
         {
             ShowHideTTButton->Enabled = true;
@@ -8336,8 +8995,9 @@ void TInterface::TimetableHandler()
         {
             RestoreTTButton->Enabled = true;
         }
-        if(!TimetableValidFlag && RlyFile && !TimetableChangedFlag && (CreateEditTTFileName != "") && (AZOrderButton->Caption != "Original Order")
-            && (TimeOrderButton->Caption != "Original Order"))//added AZOrder & TimeOrder conditions at v2.20.0 to prevent Validate being offered when order changed
+        if(!TimetableValidFlag && RlyFile && !TimetableChangedFlag && (CreateEditTTFileName != "") &&
+            (AZOrderButton->Caption != AnsiString(Localization->Text(L"timetable.action.original_order"))) &&
+            (TimeOrderButton->Caption != AnsiString(Localization->Text(L"timetable.action.original_order"))))//added AZOrder & TimeOrder conditions at v2.20.0 to prevent Validate being offered when order changed
         {                                                //because it validates the timetable text file which hasn't changed until saved so the message given is misleading
             // Need !TimetableChangedFlag because the changed TT must be saved before validation - it's the TT file that is checked
             // so if it is changed but not saved, the 'correct' file will check OK but the changed TT may well not be valid
@@ -8358,8 +9018,9 @@ void TInterface::TimetableHandler()
             CutTTEntryButton->Enabled = true;
             DeleteTTEntryButton->Enabled = true;
         }
-        if(!TimetableEditVector.empty() && (TimetableChangedFlag || (AZOrderButton->Caption == "Original Order")
-            || (TimeOrderButton->Caption == "Original Order"))) //added AZOrder & TimeOrder conditions at v2.20.0 to allow saving in new order - warning given if click
+        if(!TimetableEditVector.empty() && (TimetableChangedFlag ||
+            (AZOrderButton->Caption == AnsiString(Localization->Text(L"timetable.action.original_order"))) ||
+            (TimeOrderButton->Caption == AnsiString(Localization->Text(L"timetable.action.original_order"))))) //added AZOrder & TimeOrder conditions at v2.20.0 to allow saving in new order - warning given if click
         {
             SaveTTButton->Enabled = true;
         }
@@ -10451,11 +11112,11 @@ void TInterface::MainScreenMouseDown2(int Caller, TMouseButton Button, TShiftSta
                                         InfoPanel->Visible = true;
                                         if(Level2OperMode == PreStart)
                                         {
-                                            InfoPanel->Caption = "PRE-START:  Select next route location";
+                                            InfoPanel->Caption = Localization != NULL ? Localization->Text(L"status.prestart.select_next_route_location") : L"PRE-START: Select next route location";
                                         }
                                         else
                                         {
-                                            InfoPanel->Caption = "OPERATING:  Select next route location";
+                                            InfoPanel->Caption = Localization != NULL ? Localization->Text(L"status.operating.select_next_route_location") : L"OPERATING: Select next route location";
                                         }
                                     }
                                 }
@@ -10476,11 +11137,11 @@ void TInterface::MainScreenMouseDown2(int Caller, TMouseButton Button, TShiftSta
                                         InfoPanel->Visible = true;
                                         if(Level2OperMode == PreStart)
                                         {
-                                            InfoPanel->Caption = "PRE-START:  Select next route location";
+                                            InfoPanel->Caption = Localization != NULL ? Localization->Text(L"status.prestart.select_next_route_location") : L"PRE-START: Select next route location";
                                         }
                                         else
                                         {
-                                            InfoPanel->Caption = "OPERATING:  Select next route location";
+                                            InfoPanel->Caption = Localization != NULL ? Localization->Text(L"status.operating.select_next_route_location") : L"OPERATING: Select next route location";
                                         }
                                     }
                                 }
@@ -14967,7 +15628,9 @@ void __fastcall TInterface::LoadTimetableMenuItemClick(TObject *Sender)
     {
         TrainController->LogEvent("LoadTimetableMenuItemClick");
         Utilities->CallLog.push_back(Utilities->TimeStamp() + ",LoadTimetableMenuItemClick");
-        TimetableDialog->Filter = "Timetable file (*.ttb)|*.ttb";
+        TimetableDialog->Filter = Localization != NULL
+            ? Localization->Text(L"dialog.filter.timetable")
+            : L"Timetable files (*.ttb)|*.ttb";
         // reset all message flags, stops them being given twice  new at v2.4.0
         TrainController->SSHigh = false;
 //        TrainController->MRSHigh = false; removed at v2.21.0
@@ -15003,13 +15666,17 @@ void __fastcall TInterface::LoadTimetableMenuItemClick(TObject *Sender)
                 }
                 else
                 {
-                    ShowMessage("Failed to open timetable file, make sure it's spelled correctly, it exists and isn't open in another application");
+                    ShowLocalizedMessage(L"error.timetable.open_failed");
                 }
                 Screen->Cursor = TCursor(-2); // Arrow
             } // if(TimetableIntegrityCheck
             else
             {
-                ShowMessage("Timetable integrity check failed - unable to load " + TimetableDialog->FileName + ". \n\nPlease make sure that you are using the latest program version and that the timetable contains no errors.");
+                ShowLocalizedMessage(
+                    L"error.timetable.integrity_failed_load",
+                    std::vector<RailOSLocalization::TFormatArgument>{
+                        RailOSLocalization::TFormatArgument(
+                            L"path", TimetableDialog->FileName)});
                 //message clarified at v2.14.0
             }
         } // if(TimetableDialog->Execute())
@@ -15019,7 +15686,14 @@ void __fastcall TInterface::LoadTimetableMenuItemClick(TObject *Sender)
     }
     catch(const Exception &e)  //made a non-error catch at v2.14.0 following Albie Vowles error of 15/12/22
     {
-        TrainController->StopTTClockMessage(137, "Timetable file failed to load - is the latest program version in use?\nIf so then the file may be corrupt.\n\nError message: " + e.Message);
+        TrainController->StopTTClockUnicodeMessage(
+            137,
+            Localization != NULL
+                ? Localization->Format(
+                    L"error.timetable.load_exception",
+                    std::vector<RailOSLocalization::TFormatArgument>{
+                        RailOSLocalization::TFormatArgument(L"error", e.Message)})
+                : UnicodeString(L"Timetable file failed to load. The file may be corrupt.\n\nError message: ") + e.Message);
         Screen->Cursor = TCursor(-2); // Arrow;
         Utilities->CallLogPop(2553);
 //        ErrorLog(34, e.Message);
@@ -18813,7 +19487,7 @@ void __fastcall TInterface::PresetAutoSigRoutesButtonClick(TObject *Sender)
     {
         TrainController->LogEvent("PresetAutoSigRoutesButtonClick");
         Utilities->CallLog.push_back(Utilities->TimeStamp() + ",PresetAutoSigRoutesButtonClick");
-        InfoPanel->Caption = "PRE-START:  Presetting automatic signal routes";
+        InfoPanel->Caption = Localization != NULL ? Localization->Text(L"status.prestart.presetting_automatic_routes") : L"PRE-START: Presetting automatic signal routes";
         OperatingPanelLabel->Caption = "Disabled";
         OperatingPanel->Enabled = false; // becomes re-enabled during the call to ClockTimer2
         ZoomButton->Enabled = false;
@@ -18927,7 +19601,9 @@ void __fastcall TInterface::ConvertToOtherHandSignalsMenuItemClick(TObject *Send
         RailGraphics->ConvertSignalsToOppositeHand(0);
         if(Utilities->RHSignalFlag) // RH sigs after conversion
         {
-            ConvertToOtherHandSignalsMenuItem->Caption = "Convert to Left Hand Signals";
+            ConvertToOtherHandSignalsMenuItem->Caption = Localization != NULL
+                ? Localization->Text(L"menu.mode.signals_to_left")
+                : L"Convert to Left Hand Signals";
             if(Track->SignalAspectBuildMode == TTrack::GroundSignalBuild)
             {
                 LoadGroundSignalGlyphs(4);
@@ -18936,7 +19612,10 @@ void __fastcall TInterface::ConvertToOtherHandSignalsMenuItemClick(TObject *Send
             {
                 LoadNormalSignalGlyphs(2);
             }
-            SigImagePanel->Caption = "Signals will be on the right hand side of the track";
+            if(Localization != NULL)
+            {
+                SigImagePanel->Caption = Localization->Text(L"signal.side.right");
+            }
             SigsOnLeftImage1->Visible = false;
             SigsOnLeftImage2->Visible = false;
             SigsOnRightImage1->Visible = true;
@@ -18944,7 +19623,9 @@ void __fastcall TInterface::ConvertToOtherHandSignalsMenuItemClick(TObject *Send
         }
         else // LH sigs after conversion
         {
-            ConvertToOtherHandSignalsMenuItem->Caption = "Convert to Right Hand Signals";
+            ConvertToOtherHandSignalsMenuItem->Caption = Localization != NULL
+                ? Localization->Text(L"menu.mode.signals_to_right")
+                : L"Convert to Right Hand Signals";
             if(Track->SignalAspectBuildMode == TTrack::GroundSignalBuild)
             {
                 LoadGroundSignalGlyphs(3);
@@ -18953,7 +19634,10 @@ void __fastcall TInterface::ConvertToOtherHandSignalsMenuItemClick(TObject *Send
             {
                 LoadNormalSignalGlyphs(3);
             }
-            SigImagePanel->Caption = "Signals will be on the left hand side of the track";
+            if(Localization != NULL)
+            {
+                SigImagePanel->Caption = Localization->Text(L"signal.side.left");
+            }
             SigsOnRightImage1->Visible = false;
             SigsOnRightImage2->Visible = false;
             SigsOnLeftImage1->Visible = true;
@@ -19286,8 +19970,13 @@ void TInterface::LoadConfigFile(int Caller, bool FirstLoad, bool &NoConfigFile) 
             NoConfigFile = true;
             if(FirstLoad) //added atv2.11.0 - may have changed to RH sigs so don't want it resetting to left when load a railway or session
             {
-                ConvertToOtherHandSignalsMenuItem->Caption = "Convert to Right Hand Signals";
-                SigImagePanel->Caption = "Signals will be on the left hand side of the track";
+                ConvertToOtherHandSignalsMenuItem->Caption = Localization != NULL
+                    ? Localization->Text(L"menu.mode.signals_to_right")
+                    : L"Convert to Right Hand Signals";
+                if(Localization != NULL)
+                {
+                    SigImagePanel->Caption = Localization->Text(L"signal.side.left");
+                }
                 SigsOnLeftImage1->Visible = true;
                 SigsOnLeftImage2->Visible = true;
                 SigsOnRightImage1->Visible = false;
@@ -19334,6 +20023,64 @@ void TInterface::LoadConfigFile(int Caller, bool FirstLoad, bool &NoConfigFile) 
                             break;
                         }
                     }
+
+                    // Community edition settings use descriptive keys rather
+                    // than the legacy fixed eight-character key width.
+                    if(ConfigStr.SubString(1, 9) == "Language=")
+                    {
+                        const AnsiString LanguageValue =
+                            ConfigStr.SubString(10, ConfigStr.Length() - 9).Trim();
+                        if(LanguageValue == "en-GB" || LanguageValue == "zh-CN")
+                        {
+                            SelectedLanguage = UnicodeString(LanguageValue);
+                        }
+                        continue;
+                    }
+                    if(ConfigStr.Pos("VoiceEnabled=") == 1)
+                    {
+                        VoiceEnabled = ConfigStr.SubString(14,
+                            ConfigStr.Length() - 13).Trim().LowerCase() == "true";
+                        continue;
+                    }
+                    if(ConfigStr.Pos("VoiceVolume=") == 1)
+                    {
+                        const AnsiString VolumeValue = ConfigStr.SubString(13,
+                            ConfigStr.Length() - 12).Trim();
+                        const int ParsedVolume = StrToIntDef(VolumeValue, VoiceVolume);
+                        if(ParsedVolume >= 0 && ParsedVolume <= 100)
+                        {
+                            VoiceVolume = ParsedVolume;
+                        }
+                        continue;
+                    }
+                    if(ConfigStr.Pos("VoiceRate=") == 1)
+                    {
+                        const int ParsedRate = StrToIntDef(ConfigStr.SubString(11,
+                            ConfigStr.Length() - 10).Trim(), VoiceSpeechRate);
+                        if(ParsedRate >= 1 && ParsedRate <= 7)
+                        {
+                            VoiceSpeechRate = ParsedRate;
+                        }
+                        continue;
+                    }
+                    if(ConfigStr.Pos("VoiceTokenId=") == 1)
+                    {
+                        VoiceTokenId = UnicodeString(ConfigStr.SubString(14,
+                            ConfigStr.Length() - 13).Trim());
+                        continue;
+                    }
+                    if(ConfigStr.Pos("VoiceEnter=") == 1)
+                    {
+                        VoiceEnterEnabled = ConfigStr.SubString(12,
+                            ConfigStr.Length() - 11).Trim().LowerCase() == "true";
+                        continue;
+                    }
+                    if(ConfigStr.Pos("VoiceSafety=") == 1)
+                    {
+                        VoiceSafetyEnabled = ConfigStr.SubString(13,
+                            ConfigStr.Length() - 12).Trim().LowerCase() == "true";
+                        continue;
+                    }
 					AnsiString ConfigValue = ConfigStr.SubString(9, ConfigStr.Length() - 8);
 					if((ConfigStr.SubString(1, 8) == "GraphicsSet=") && FirstLoad)
 					{
@@ -19354,7 +20101,9 @@ void TInterface::LoadConfigFile(int Caller, bool FirstLoad, bool &NoConfigFile) 
 						if((ConfigValue == "right") && !Utilities->RHSignalFlag)
                         {
                             RailGraphics->ConvertSignalsToOppositeHand(1); // toggles Utilities->RHSignalFlag in function (sigs always left hand on startup)
-                            ConvertToOtherHandSignalsMenuItem->Caption = "Convert to Left Hand Signals";
+                            ConvertToOtherHandSignalsMenuItem->Caption = Localization != NULL
+                                ? Localization->Text(L"menu.mode.signals_to_left")
+                                : L"Convert to Left Hand Signals";
                             if(Track->SignalAspectBuildMode == TTrack::GroundSignalBuild)
                             {
                                 LoadGroundSignalGlyphs(1);
@@ -19363,7 +20112,10 @@ void TInterface::LoadConfigFile(int Caller, bool FirstLoad, bool &NoConfigFile) 
                             {
                                 LoadNormalSignalGlyphs(1);
                             }
-                            SigImagePanel->Caption = "Signals will be on the right hand side of the track";
+                            if(Localization != NULL)
+                            {
+                                SigImagePanel->Caption = Localization->Text(L"signal.side.right");
+                            }
                             SigsOnLeftImage1->Visible = false;
                             SigsOnLeftImage2->Visible = false;
                             SigsOnRightImage1->Visible = true;
@@ -19372,7 +20124,9 @@ void TInterface::LoadConfigFile(int Caller, bool FirstLoad, bool &NoConfigFile) 
                         else if((ConfigValue == "left") && Utilities->RHSignalFlag)
                         {
                             RailGraphics->ConvertSignalsToOppositeHand(2); // toggles Utilities->RHSignalFlag in function
-                            ConvertToOtherHandSignalsMenuItem->Caption = "Convert to Right Hand Signals";
+                            ConvertToOtherHandSignalsMenuItem->Caption = Localization != NULL
+                                ? Localization->Text(L"menu.mode.signals_to_right")
+                                : L"Convert to Right Hand Signals";
                             if(Track->SignalAspectBuildMode == TTrack::GroundSignalBuild)
                             {
                                 LoadGroundSignalGlyphs(2);
@@ -19381,7 +20135,10 @@ void TInterface::LoadConfigFile(int Caller, bool FirstLoad, bool &NoConfigFile) 
                             {
                                 LoadNormalSignalGlyphs(5);
                             }
-                            SigImagePanel->Caption = "Signals will be on the left hand side of the track";
+                            if(Localization != NULL)
+                            {
+                                SigImagePanel->Caption = Localization->Text(L"signal.side.left");
+                            }
                             SigsOnLeftImage1->Visible = true;
                             SigsOnLeftImage2->Visible = true;
                             SigsOnRightImage1->Visible = false;
@@ -19513,6 +20270,29 @@ void TInterface::LoadConfigFile(int Caller, bool FirstLoad, bool &NoConfigFile) 
             while(!ConfigFile.eof());
             ConfigFile.close();
         }
+        if(Localization != NULL && Localization->SetLocale(SelectedLanguage))
+        {
+            SelectedLanguage = Localization->CurrentLocale();
+            ApplySelectedLanguage();
+        }
+        RailOSVoice::SetEnabled(VoiceEnabled);
+        RailOSVoice::SetMasterVolume(VoiceVolume);
+        RailOSVoice::SetEventEnabled(veTrainApproachingArea, VoiceEnterEnabled);
+        RailOSVoice::SetEventEnabled(veTrainEnteredArea, VoiceEnterEnabled);
+        RailOSVoice::SetEventEnabled(veTrainReadyToDepart, VoiceEnterEnabled);
+        RailOSVoice::SetEventEnabled(veTrainLate, VoiceEnterEnabled);
+        RailOSVoice::SetEventEnabled(veTrainApproachingPass, VoiceEnterEnabled);
+        RailOSVoice::SetEventEnabled(veTrainStoppedAtStation, VoiceEnterEnabled);
+        RailOSVoice::SetEventEnabled(veTrainDeparted, VoiceEnterEnabled);
+        RailOSVoice::SetEventEnabled(veTrainPassing, VoiceEnterEnabled);
+        RailOSVoice::SetEventEnabled(veTrainDirectionChange, VoiceEnterEnabled);
+        RailOSVoice::SetEventEnabled(veSignalPassedAtDanger, VoiceSafetyEnabled);
+        RailOSVoice::SetEventEnabled(veEmergencyBrake, VoiceSafetyEnabled);
+        RailOSVoice::SetEventEnabled(veDerailment, VoiceSafetyEnabled);
+        RailOSVoice::SetEventEnabled(veCollision, VoiceSafetyEnabled);
+        RailOSVoice::SetEventEnabled(veSafetyReminder, VoiceSafetyEnabled);
+        RailOSVoice::SetVoice(VoiceTokenId);
+        RailOSVoice::SetSpeechRate(VoiceSpeechRate);
         Utilities->CallLogPop(2402);  //moved here from inside 'else' at v2.13.1
     }
     catch(const Exception &e)
@@ -19520,8 +20300,13 @@ void TInterface::LoadConfigFile(int Caller, bool FirstLoad, bool &NoConfigFile) 
         ShowMessage("Unable to load the configuration file, it appears to be corrupt.  It will be re-written correctly when the program closes.\n\n"
                     "Default values will be used for the current session.");
         Utilities->RHSignalFlag = false;
-        ConvertToOtherHandSignalsMenuItem->Caption = "Convert to Right Hand Signals";
-        SigImagePanel->Caption = "Signals will be on the left hand side of the track";
+        ConvertToOtherHandSignalsMenuItem->Caption = Localization != NULL
+            ? Localization->Text(L"menu.mode.signals_to_right")
+            : L"Convert to Right Hand Signals";
+        if(Localization != NULL)
+        {
+            SigImagePanel->Caption = Localization->Text(L"signal.side.left");
+        }
         SigsOnLeftImage1->Visible = true;
         SigsOnLeftImage2->Visible = true;
         SigsOnRightImage1->Visible = false;
@@ -19593,6 +20378,13 @@ void TInterface::SaveConfigFile(int Caller)
 		}
 
 		ConfigFile << AnsiString("Signals=") << SignalStr << '\n';
+        ConfigFile << AnsiString("Language=") << AnsiString(SelectedLanguage) << '\n';
+        ConfigFile << AnsiString("VoiceEnabled=") << (VoiceEnabled ? "true" : "false") << '\n';
+        ConfigFile << AnsiString("VoiceVolume=") << VoiceVolume << '\n';
+        ConfigFile << AnsiString("VoiceRate=") << VoiceSpeechRate << '\n';
+        ConfigFile << AnsiString("VoiceTokenId=") << AnsiString(VoiceTokenId) << '\n';
+        ConfigFile << AnsiString("VoiceEnter=") << (VoiceEnterEnabled ? "true" : "false") << '\n';
+        ConfigFile << AnsiString("VoiceSafety=") << (VoiceSafetyEnabled ? "true" : "false") << '\n';
         ConfigFile << AnsiString("BgndCol=") << ColourStr << '\n';
         ConfigFile << AnsiString("RLYLocn=") << AnsiString(LoadRailwayDialog->InitialDir) << '\n';
         ConfigFile << AnsiString("TTBLocn=") << AnsiString(TimetableDialog->InitialDir) << '\n';
@@ -20321,7 +21113,10 @@ void TInterface::SetLevel1Mode(int Caller)
             }
             ClearAllMenuItem->Enabled = false;
             InfoPanel->Visible = true;
-            InfoPanel->Caption = "Select an option from the File, Mode or Help menus";
+            if(Localization != NULL)
+            {
+                InfoPanel->Caption = Localization->Text(L"info.select_main_menu");
+            }
         }
         else
         {
@@ -20995,15 +21790,18 @@ void TInterface::SetLevel2TrackMode(int Caller)
 
         case SetPortalDirection:
             InfoPanel->Visible = true;
-            InfoPanel->Caption = "PORTAL DIRECTION: Left click a continuation to cycle Both / Entry only / Exit only. "
-                                 "Right click to inspect without changing it.";
+            InfoPanel->Caption = LocalizedText(
+                L"info.portal.mode_help",
+                L"PORTAL DIRECTION: Left click a continuation to cycle Both / Entry only / Exit only. Right click to inspect without changing it.");
             ClearandRebuildRailway(101);
             UserGraphicReselectPanel->Visible = false;
             break;
 
         case SetPlatformNumber:
             InfoPanel->Visible = true;
-            InfoPanel->Caption = "PLATFORM NUMBERS: Click a named platform, type its number, then press Enter.";
+            InfoPanel->Caption = LocalizedText(
+                L"info.platform.mode_help",
+                L"PLATFORM NUMBERS: Click a named platform, type its number, then press Enter.");
             ClearandRebuildRailway(102);
             UserGraphicReselectPanel->Visible = false;
             break;
@@ -23122,11 +23920,11 @@ void TInterface::FlashingGraphics(int Caller, TDateTime Now)
             InfoPanel->Visible = true;
             if(Level2OperMode == PreStart)
             {
-                InfoPanel->Caption = "PRE-START:  Route setting in progress";
+                InfoPanel->Caption = Localization != NULL ? Localization->Text(L"status.prestart.route_setting") : L"PRE-START: Route setting in progress";
             }
             else
             {
-                InfoPanel->Caption = "OPERATING:  Route setting in progress";
+                InfoPanel->Caption = Localization != NULL ? Localization->Text(L"status.operating.route_setting") : L"OPERATING: Route setting in progress";
             }
             if(WarningFlash)
             {
@@ -23448,7 +24246,9 @@ void TInterface::SetSaveMenuAndButtons(int Caller)
     AnsiString TrackBuildPanelLabelCaptionStr = "Build/modify";
     AnsiString PrefDirPanelLabelCaptionStr = "Preferred direction selection";
     AnsiString OperatingPanelLabelCaptionStr = "Operation";
-    AnsiString TimetablePanelLabelCaptionStr = "Timetable editor";
+    AnsiString TimetablePanelLabelCaptionStr = Localization != NULL
+        ? AnsiString(Localization->Text(L"timetable.editor.title"))
+        : AnsiString("Timetable editor");
 
     if(!Display->ZoomOutFlag)
     {
@@ -23510,7 +24310,9 @@ void TInterface::SetSaveMenuAndButtons(int Caller)
         OperatingPanelEnabledFlag = false;
         OperatingPanelLabelCaptionStr = "Disabled";
         TimetablePanelEnabledFlag = false;
-        TimetablePanelLabelCaptionStr = "Disabled";
+        TimetablePanelLabelCaptionStr = Localization != NULL
+            ? AnsiString(Localization->Text(L"status.disabled"))
+            : AnsiString("Disabled");
     }
     if(Level1Mode == OperMode)
     {
@@ -23842,22 +24644,42 @@ void TInterface::SetCaption(int Caller)
 */
 
     Utilities->CallLog.push_back(Utilities->TimeStamp() + "," + AnsiString(Caller) + ",SetCaption");
+    if(Localization == NULL)
+    {
+        if(RailwayTitle == "") Caption = "Railway: New railway under development";
+        else if(!RlyFile) Caption = "Railway: " + RailwayTitle + " under development";
+        else if(TimetableTitle == "") Caption = "Railway: " + RailwayTitle;
+        else Caption = "Railway: " + RailwayTitle + "; Timetable: " + TimetableTitle;
+        session_api_->dump();
+        Utilities->CallLogPop(1208);
+        return;
+    }
     if(RailwayTitle == "")
     {
-        Caption = "Railway: New railway under development";
+        Caption = Localization->Text(L"app.window.new_railway");
     }
     else if(!RlyFile)
     {
-        Caption = "Railway: " + RailwayTitle + " under development";
+        Caption = Localization->Format(
+            L"app.window.development",
+            std::vector<RailOSLocalization::TFormatArgument>{
+                RailOSLocalization::TFormatArgument(L"railway", UnicodeString(RailwayTitle))});
     }
 // else if(TimetableTitle == "") Caption = "Railway: " + RailwayTitle + "; Timetable: none loaded";
     else if(TimetableTitle == "")
     {
-        Caption = "Railway: " + RailwayTitle; // changed at v2.1.0, no need to mention TT if none loaded
+        Caption = Localization->Format(
+            L"app.window.railway",
+            std::vector<RailOSLocalization::TFormatArgument>{
+                RailOSLocalization::TFormatArgument(L"railway", UnicodeString(RailwayTitle))});
     }
     else
     {
-        Caption = "Railway: " + RailwayTitle + "; Timetable: " + TimetableTitle;
+        Caption = Localization->Format(
+            L"app.window.railway_timetable",
+            std::vector<RailOSLocalization::TFormatArgument>{
+                RailOSLocalization::TFormatArgument(L"railway", UnicodeString(RailwayTitle)),
+                RailOSLocalization::TFormatArgument(L"timetable", UnicodeString(TimetableTitle))});
     }
     session_api_->dump();   // update session INI file  //added at v2.10.0
     Utilities->CallLogPop(1208);
@@ -24900,7 +25722,7 @@ void TInterface::LoadSession(int Caller)
                             MinorDelaysMenuItem->Enabled = true;
                             ModerateDelaysMenuItem->Enabled = true;
                             MajorDelaysMenuItem->Enabled = true;
-                            DelayMenu->Caption = "No delays";
+DelayMenu->Caption = Localization != NULL ? Localization->Text(L"status.delay.none") : L"No delays";
                             PerfLogForm->PerformanceLog(51, Utilities->Format96HHMMSS(TrainController->RestartTime) + ": No random delays selected on loading session");
                             Utilities->DelayMode = Nil;
 
@@ -24911,7 +25733,7 @@ void TInterface::LoadSession(int Caller)
                             Utilities->PointChangeEventsPerFailure = Utilities->NilPointChangeEventsPerFailure;
                             Utilities->SignalChangeEventsPerFailure = Utilities->NilSignalChangeEventsPerFailure;
                             Utilities->MTBTSRs = Utilities->NilMTBTSRs;
-                            FailureMenu->Caption = "No failures";
+FailureMenu->Caption = Localization != NULL ? Localization->Text(L"status.failure.none") : L"No failures";
                             PerfLogForm->PerformanceLog(52, Utilities->Format96HHMMSS(TrainController->RestartTime) + ": No random failures selected on loading session");
                             Utilities->FailureMode = FNil;
                             SessionFile.close();
@@ -24924,7 +25746,7 @@ void TInterface::LoadSession(int Caller)
                             MinorDelaysMenuItem->Enabled = true;
                             ModerateDelaysMenuItem->Enabled = true;
                             MajorDelaysMenuItem->Enabled = true;
-                            DelayMenu->Caption = "No delays";
+DelayMenu->Caption = Localization != NULL ? Localization->Text(L"status.delay.none") : L"No delays";
                             PerfLogForm->PerformanceLog(53, Utilities->Format96HHMMSS(TrainController->RestartTime) + ": No random delays selected on loading session");
                             Utilities->DelayMode = Nil;
                         }
@@ -24934,7 +25756,7 @@ void TInterface::LoadSession(int Caller)
                             MinorDelaysMenuItem->Enabled = false;
                             ModerateDelaysMenuItem->Enabled = true;
                             MajorDelaysMenuItem->Enabled = true;
-                            DelayMenu->Caption = "Minor delays";
+DelayMenu->Caption = Localization != NULL ? Localization->Text(L"status.delay.minor") : L"Minor delays";
                             PerfLogForm->PerformanceLog(54, Utilities->Format96HHMMSS(TrainController->RestartTime) + ": Minor random delays selected on loading session");
                             Utilities->DelayMode = Minor;
                         }
@@ -24944,7 +25766,7 @@ void TInterface::LoadSession(int Caller)
                             MinorDelaysMenuItem->Enabled = true;
                             ModerateDelaysMenuItem->Enabled = false;
                             MajorDelaysMenuItem->Enabled = true;
-                            DelayMenu->Caption = "Moderate delays";
+DelayMenu->Caption = Localization != NULL ? Localization->Text(L"status.delay.moderate") : L"Moderate delays";
                             PerfLogForm->PerformanceLog(55, Utilities->Format96HHMMSS(TrainController->RestartTime) + ": Moderate random delays selected on loading session");
                             Utilities->DelayMode = Moderate;
                         }
@@ -24954,7 +25776,7 @@ void TInterface::LoadSession(int Caller)
                             MinorDelaysMenuItem->Enabled = true;
                             ModerateDelaysMenuItem->Enabled = true;
                             MajorDelaysMenuItem->Enabled = false;
-                            DelayMenu->Caption = "Major delays";
+DelayMenu->Caption = Localization != NULL ? Localization->Text(L"status.delay.major") : L"Major delays";
                             PerfLogForm->PerformanceLog(56, Utilities->Format96HHMMSS(TrainController->RestartTime) + ": Major random delays selected on loading session");
                             Utilities->DelayMode = Major;
                         }
@@ -24973,7 +25795,7 @@ void TInterface::LoadSession(int Caller)
                             Utilities->PointChangeEventsPerFailure = Utilities->NilPointChangeEventsPerFailure;
                             Utilities->SignalChangeEventsPerFailure = Utilities->NilSignalChangeEventsPerFailure;
                             Utilities->MTBTSRs = Utilities->NilMTBTSRs;
-                            FailureMenu->Caption = "No failures";
+FailureMenu->Caption = Localization != NULL ? Localization->Text(L"status.failure.none") : L"No failures";
                             PerfLogForm->PerformanceLog(57, Utilities->Format96HHMMSS(TrainController->RestartTime) + ": No random failures selected on loading session");
                             Utilities->FailureMode = FNil;
                         }
@@ -24986,7 +25808,7 @@ void TInterface::LoadSession(int Caller)
                             Utilities->PointChangeEventsPerFailure = Utilities->MinorPointChangeEventsPerFailure;
                             Utilities->SignalChangeEventsPerFailure = Utilities->MinorSignalChangeEventsPerFailure;
                             Utilities->MTBTSRs = Utilities->MinorMTBTSRs;
-                            FailureMenu->Caption = "Minor failures";
+FailureMenu->Caption = Localization != NULL ? Localization->Text(L"status.failure.minor") : L"Minor failures";
                             PerfLogForm->PerformanceLog(58, Utilities->Format96HHMMSS(TrainController->RestartTime) + ": Minor random failures selected on loading session");
                             Utilities->FailureMode = FMinor;
                         }
@@ -24999,7 +25821,7 @@ void TInterface::LoadSession(int Caller)
                             Utilities->PointChangeEventsPerFailure = Utilities->ModeratePointChangeEventsPerFailure;
                             Utilities->SignalChangeEventsPerFailure = Utilities->ModerateSignalChangeEventsPerFailure;
                             Utilities->MTBTSRs = Utilities->ModerateMTBTSRs;
-                            FailureMenu->Caption = "Moderate failures";
+FailureMenu->Caption = Localization != NULL ? Localization->Text(L"status.failure.moderate") : L"Moderate failures";
                             PerfLogForm->PerformanceLog(59, Utilities->Format96HHMMSS(TrainController->RestartTime) + ": Moderate random failures selected on loading session");
                             Utilities->FailureMode = FModerate;
                         }
@@ -25012,7 +25834,7 @@ void TInterface::LoadSession(int Caller)
                             Utilities->PointChangeEventsPerFailure = Utilities->MajorPointChangeEventsPerFailure;
                             Utilities->SignalChangeEventsPerFailure = Utilities->MajorSignalChangeEventsPerFailure;
                             Utilities->MTBTSRs = Utilities->MajorMTBTSRs;
-                            FailureMenu->Caption = "Major failures";
+FailureMenu->Caption = Localization != NULL ? Localization->Text(L"status.failure.major") : L"Major failures";
                             PerfLogForm->PerformanceLog(60, Utilities->Format96HHMMSS(TrainController->RestartTime) + ": Major random failures selected on loading session");
                             Utilities->FailureMode = FMajor;
                         }
@@ -26207,9 +27029,9 @@ bool TInterface::BuildTrainDataVectorForLoadFile(int Caller, std::ifstream &TTBL
     // times, complete arrival & departure times for each TT line, check & complete train info for each type of start,
     // messages given in function if errors & vector cleared
     {
-        if(GiveMessages)
+        if(GiveMessages && TrainController->LastTimetableError == "")
         {
-            ShowMessage("Timetable secondary integrity check failed - unable to load.\n\nPlease make sure that the timetable has been validated and that you are using the latest program version.");
+            ShowLocalizedMessage(L"error.timetable.secondary_integrity_failed");
         }
         Utilities->CallLogPop(1238);
         return(false);
@@ -26967,11 +27789,11 @@ void TInterface::SetRouteButtonsInfoCaptionAndRouteNotStarted(int Caller)
             InfoPanel->Visible = true;
             if(Level2OperMode == PreStart)
             {
-                InfoPanel->Caption = "PRE-START:  Select AUTOMATIC SIGNAL ROUTE start signal, or left click points to change manually";
+                InfoPanel->Caption = Localization != NULL ? Localization->Text(L"status.prestart.select_automatic_route") : L"PRE-START: Select AUTOMATIC SIGNAL ROUTE start signal, or left click points to change manually";
             }
             else
             {
-                InfoPanel->Caption = "OPERATING:  Select AUTOMATIC SIGNAL ROUTE start signal, or left click points to change manually";
+                InfoPanel->Caption = Localization != NULL ? Localization->Text(L"status.operating.select_automatic_route") : L"OPERATING: Select AUTOMATIC SIGNAL ROUTE start signal, or left click points to change manually";
             }
             InfoCaptionStore = InfoPanel->Caption;
         }
@@ -26985,11 +27807,11 @@ void TInterface::SetRouteButtonsInfoCaptionAndRouteNotStarted(int Caller)
             InfoPanel->Visible = true;
             if(Level2OperMode == PreStart)
             {
-                InfoPanel->Caption = "PRE-START:  Select AUTOMATIC SIGNAL ROUTE start signal, or left click points to change manually";
+                InfoPanel->Caption = Localization != NULL ? Localization->Text(L"status.prestart.select_automatic_route") : L"PRE-START: Select AUTOMATIC SIGNAL ROUTE start signal, or left click points to change manually";
             }
             else
             {
-                InfoPanel->Caption = "OPERATING:  Select AUTOMATIC SIGNAL ROUTE start signal, or left click points to change manually";
+                InfoPanel->Caption = Localization != NULL ? Localization->Text(L"status.operating.select_automatic_route") : L"OPERATING: Select AUTOMATIC SIGNAL ROUTE start signal, or left click points to change manually";
             }
             InfoCaptionStore = InfoPanel->Caption;
         }
@@ -27003,11 +27825,11 @@ void TInterface::SetRouteButtonsInfoCaptionAndRouteNotStarted(int Caller)
             InfoPanel->Visible = true;
             if(Level2OperMode == PreStart)
             {
-                InfoPanel->Caption = "PRE-START:  Select PREFERRED ROUTE start signal, or left click points to change manually";
+                InfoPanel->Caption = Localization != NULL ? Localization->Text(L"status.prestart.select_preferred_route") : L"PRE-START: Select PREFERRED ROUTE start signal, or left click points to change manually";
             }
             else
             {
-                InfoPanel->Caption = "OPERATING:  Select PREFERRED ROUTE start signal, or left click points to change manually";
+                InfoPanel->Caption = Localization != NULL ? Localization->Text(L"status.operating.select_preferred_route") : L"OPERATING: Select PREFERRED ROUTE start signal, or left click points to change manually";
             }
             InfoCaptionStore = InfoPanel->Caption;
         }
@@ -27021,11 +27843,11 @@ void TInterface::SetRouteButtonsInfoCaptionAndRouteNotStarted(int Caller)
             InfoPanel->Visible = true;
             if(Level2OperMode == PreStart)
             {
-                InfoPanel->Caption = "PRE-START:  Select PREFERRED ROUTE start signal, or left click points to change manually";
+                InfoPanel->Caption = Localization != NULL ? Localization->Text(L"status.prestart.select_preferred_route") : L"PRE-START: Select PREFERRED ROUTE start signal, or left click points to change manually";
             }
             else
             {
-                InfoPanel->Caption = "OPERATING:  Select PREFERRED ROUTE start signal, or left click points to change manually";
+                InfoPanel->Caption = Localization != NULL ? Localization->Text(L"status.operating.select_preferred_route") : L"OPERATING: Select PREFERRED ROUTE start signal, or left click points to change manually";
             }
             InfoCaptionStore = InfoPanel->Caption;
         }
@@ -27039,11 +27861,11 @@ void TInterface::SetRouteButtonsInfoCaptionAndRouteNotStarted(int Caller)
             InfoPanel->Visible = true;
             if(Level2OperMode == PreStart)
             {
-                InfoPanel->Caption = "PRE-START:  Select UNRESTRICTED ROUTE start location, or left click points to change manually";
+                InfoPanel->Caption = Localization != NULL ? Localization->Text(L"status.prestart.select_unrestricted_route") : L"PRE-START: Select UNRESTRICTED ROUTE start location, or left click points to change manually";
             }
             else
             {
-                InfoPanel->Caption = "OPERATING:  Select UNRESTRICTED ROUTE start location, or left click points to change manually";
+                InfoPanel->Caption = Localization != NULL ? Localization->Text(L"status.operating.select_unrestricted_route") : L"OPERATING: Select UNRESTRICTED ROUTE start location, or left click points to change manually";
             }
             InfoCaptionStore = InfoPanel->Caption;
         }
@@ -27058,11 +27880,11 @@ void TInterface::SetRouteButtonsInfoCaptionAndRouteNotStarted(int Caller)
         InfoPanel->Visible = true;
         if(Level2OperMode == PreStart)
         {
-            InfoPanel->Caption = "PRE-START:  Select UNRESTRICTED ROUTE start location, or left click points to change manually";
+            InfoPanel->Caption = Localization != NULL ? Localization->Text(L"status.prestart.select_unrestricted_route") : L"PRE-START: Select UNRESTRICTED ROUTE start location, or left click points to change manually";
         }
         else
         {
-            InfoPanel->Caption = "OPERATING:  Select UNRESTRICTED ROUTE start location, or left click points to change manually";
+            InfoPanel->Caption = Localization != NULL ? Localization->Text(L"status.operating.select_unrestricted_route") : L"OPERATING: Select UNRESTRICTED ROUTE start location, or left click points to change manually";
         }
         InfoCaptionStore = InfoPanel->Caption;
     }
@@ -27810,17 +28632,22 @@ void TInterface::SaveAsSubroutine(int Caller)
     Utilities->CallLog.push_back(Utilities->TimeStamp() + "," + AnsiString(Caller) + ",SaveAsSubroutine");
     if((Track->NoActiveOrInactiveTrack(4) && TextHandler->TextVectorSize(7) == 0) && Track->UserGraphicVector.empty())
     {
-        ShowMessage("Nothing to save!");
+        ShowLocalizedMessage(L"message.file.nothing_to_save",
+                             MB_OK | MB_ICONWARNING);
     }
     else
     {
         if(Track->IsReadyForOperation(false))
         {
-            SaveRailwayDialog->Filter = "Development file (*.dev)|*.dev|Railway file (*.rly)|*.rly";
+            SaveRailwayDialog->Filter = Localization != NULL
+                ? Localization->Text(L"dialog.filter.railway")
+                : UnicodeString(L"Development file (*.dev)|*.dev|Railway file (*.rly)|*.rly");
         }
         else
         {
-            SaveRailwayDialog->Filter = "Development file (*.dev)|*.dev";
+            SaveRailwayDialog->Filter = Localization != NULL
+                ? Localization->Text(L"dialog.filter.railway_development")
+                : UnicodeString(L"Development file (*.dev)|*.dev");
         }
         if(SaveRailwayDialog->Execute())
         {
@@ -27896,12 +28723,18 @@ void TInterface::SaveAsSubroutine(int Caller)
                 } // if(!(VecFile.fail()))
                 else
                 {
-                    ShowMessage("File open failed prior to save");
+                    ShowLocalizedMessage(
+                        L"error.file.save_failed",
+                        std::vector<RailOSLocalization::TFormatArgument>{
+                            RailOSLocalization::TFormatArgument(
+                                L"fileName", SaveRailwayDialog->FileName)},
+                        MB_OK | MB_ICONERROR);
                 }
             } // else following  if(!Track->IsReadyForOperation() && (Extension != "DEV"))
             else
             {
-                ShowMessage("Can't save: extension must be either '.dev', or '.rly' with railway ready for operation");
+                ShowLocalizedMessage(L"error.railway.save_extension",
+                                     MB_OK | MB_ICONWARNING);
             }
             Screen->Cursor = TCursor(-2); // Arrow
         } // if(SaveRailwayDialog->Execute())
@@ -28824,7 +29657,7 @@ void __fastcall TInterface::NoDelaysMenuItemClick(TObject *Sender)  //these adde
     MinorDelaysMenuItem->Enabled = true;
     ModerateDelaysMenuItem->Enabled = true;
     MajorDelaysMenuItem->Enabled = true;
-    DelayMenu->Caption = "No delays";
+DelayMenu->Caption = Localization != NULL ? Localization->Text(L"status.delay.none") : L"No delays";
     PerfLogForm->PerformanceLog(32, Utilities->Format96HHMMSS(TrainController->TTClockTime) + ": No random delays selected");
     Utilities->DelayMode = Nil;
 }
@@ -28836,7 +29669,7 @@ void __fastcall TInterface::MinorDelaysMenuItemClick(TObject *Sender)
     MinorDelaysMenuItem->Enabled = false;
     ModerateDelaysMenuItem->Enabled = true;
     MajorDelaysMenuItem->Enabled = true;
-    DelayMenu->Caption = "Minor delays";
+DelayMenu->Caption = Localization != NULL ? Localization->Text(L"status.delay.minor") : L"Minor delays";
     PerfLogForm->PerformanceLog(33, Utilities->Format96HHMMSS(TrainController->TTClockTime) + ": Minor random delays selected");
     Utilities->DelayMode = Minor;
 }
@@ -28848,7 +29681,7 @@ void __fastcall TInterface::ModerateDelaysMenuItemClick(TObject *Sender)
     MinorDelaysMenuItem->Enabled = true;
     ModerateDelaysMenuItem->Enabled = false;
     MajorDelaysMenuItem->Enabled = true;
-    DelayMenu->Caption = "Moderate delays";
+DelayMenu->Caption = Localization != NULL ? Localization->Text(L"status.delay.moderate") : L"Moderate delays";
     PerfLogForm->PerformanceLog(34, Utilities->Format96HHMMSS(TrainController->TTClockTime) + ": Moderate random delays selected");
     Utilities->DelayMode = Moderate;
 }
@@ -28860,7 +29693,7 @@ void __fastcall TInterface::MajorDelaysMenuItemClick(TObject *Sender)
     MinorDelaysMenuItem->Enabled = true;
     ModerateDelaysMenuItem->Enabled = true;
     MajorDelaysMenuItem->Enabled = false;
-    DelayMenu->Caption = "Major delays";
+DelayMenu->Caption = Localization != NULL ? Localization->Text(L"status.delay.major") : L"Major delays";
     PerfLogForm->PerformanceLog(35, Utilities->Format96HHMMSS(TrainController->TTClockTime) + ": Major random delays selected");
     Utilities->DelayMode = Major;
 }
@@ -28876,7 +29709,7 @@ void __fastcall TInterface::NoFailuresMenuItemClick(TObject *Sender)
     Utilities->PointChangeEventsPerFailure = Utilities->NilPointChangeEventsPerFailure;
     Utilities->SignalChangeEventsPerFailure = Utilities->NilSignalChangeEventsPerFailure;
     Utilities->MTBTSRs = Utilities->NilMTBTSRs;
-    FailureMenu->Caption = "No failures";
+FailureMenu->Caption = Localization != NULL ? Localization->Text(L"status.failure.none") : L"No failures";
     PerfLogForm->PerformanceLog(61, Utilities->Format96HHMMSS(TrainController->TTClockTime) + ": No random failures selected");
     Utilities->FailureMode = FNil;
 }
@@ -28892,7 +29725,7 @@ void __fastcall TInterface::MinorFailuresMenuItemClick(TObject *Sender)
     Utilities->PointChangeEventsPerFailure = Utilities->MinorPointChangeEventsPerFailure;
     Utilities->SignalChangeEventsPerFailure = Utilities->MinorSignalChangeEventsPerFailure;
     Utilities->MTBTSRs = Utilities->MinorMTBTSRs;
-    FailureMenu->Caption = "Minor failures";
+FailureMenu->Caption = Localization != NULL ? Localization->Text(L"status.failure.minor") : L"Minor failures";
     PerfLogForm->PerformanceLog(62, Utilities->Format96HHMMSS(TrainController->TTClockTime) + ": Minor random failures selected");
     Utilities->FailureMode = FMinor;
 }
@@ -28908,7 +29741,7 @@ void __fastcall TInterface::ModerateFailuresMenuItemClick(TObject *Sender)
     Utilities->PointChangeEventsPerFailure = Utilities->ModeratePointChangeEventsPerFailure;
     Utilities->SignalChangeEventsPerFailure = Utilities->ModerateSignalChangeEventsPerFailure;
     Utilities->MTBTSRs = Utilities->ModerateMTBTSRs;
-    FailureMenu->Caption = "Moderate failures";
+FailureMenu->Caption = Localization != NULL ? Localization->Text(L"status.failure.moderate") : L"Moderate failures";
     PerfLogForm->PerformanceLog(63, Utilities->Format96HHMMSS(TrainController->TTClockTime) + ": Moderate random failures selected");
     Utilities->FailureMode = FModerate;
 }
@@ -28924,7 +29757,7 @@ void __fastcall TInterface::MajorFailuresMenuItemClick(TObject *Sender)
     Utilities->PointChangeEventsPerFailure = Utilities->MajorPointChangeEventsPerFailure;
     Utilities->SignalChangeEventsPerFailure = Utilities->MajorSignalChangeEventsPerFailure;
     Utilities->MTBTSRs = Utilities->MajorMTBTSRs;
-    FailureMenu->Caption = "Major failures";
+FailureMenu->Caption = Localization != NULL ? Localization->Text(L"status.failure.major") : L"Major failures";
     PerfLogForm->PerformanceLog(64, Utilities->Format96HHMMSS(TrainController->TTClockTime) + ": Major random failures selected");
     Utilities->FailureMode = FMajor;
 }

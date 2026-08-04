@@ -1135,6 +1135,8 @@ since OA panel only rebuilt every 2 secs when mouseup on panel the train could b
     void SingleServiceOutput(int Caller, int SSVectorNumber, TNumList MarkerList, TTrainDataVector &SingleServiceVector, std::ofstream &VecFile);
 /// sends a message to the user and stops the timetable clock while it is displayed
     void StopTTClockMessage(int Caller, AnsiString Message);
+/// Unicode-safe equivalent for localized UI text; named explicitly to avoid narrow-literal overload ambiguity
+    void StopTTClockUnicodeMessage(int Caller, const UnicodeString &Message);
 /// change an extended headcode to an ordinary 4 character headcode
     void StripExcessFromHeadCode(int Caller, AnsiString &HeadCode);
 /// Strip both leading and trailing spaces at ends of Input and spaces before and after all commas and semicolons within Input, used to rationalise timetable service entries for internal use

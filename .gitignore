@@ -105,3 +105,24 @@
 /v2.9.1.zip
 /Misc files
 /v2.16.1
+
+# .NET converter build outputs
+**/bin/
+**/obj/
+
+# Local runtime/build outputs (never distribute with source commits)
+/railway.exe
+/railway.map
+/railway.pdi
+/railway.tds
+/Config.txt
+/session.ini
+/conversion-report.json
+/Mods/mod-loader.log
+/Multiplayer logs/
+/Performance logs/
+/TmpTT*.tmp
+/build-audit/
+/build-auditrailway.exe
+/build-auditrailway.map
+/build-auditrailway.pdi

@@ -1,0 +1,7 @@
+This directory is part of Railway Operation Simulator and is licensed under
+the GNU General Public License version 3 only (GPL-3.0-only).
+
+The complete license text is available at ../../LICENSE.
+
+The converter is an independent implementation. It does not contain Rail Route
+game code, Workshop maps, or converted third-party map data.

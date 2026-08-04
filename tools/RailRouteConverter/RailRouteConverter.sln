@@ -1,0 +1,30 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RailRouteConverter.Core", "src\RailRouteConverter.Core\RailRouteConverter.Core.csproj", "{7F141CAB-B1D3-4D7B-95A6-59E55E6D8FB0}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RailRouteConverter.Cli", "src\RailRouteConverter.Cli\RailRouteConverter.Cli.csproj", "{2D98FF1A-A57A-48C5-BEBB-64C326C98A99}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RailRouteConverter.Tests", "tests\RailRouteConverter.Tests\RailRouteConverter.Tests.csproj", "{5DC7E662-8A04-487B-8271-84EE55844C10}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{7F141CAB-B1D3-4D7B-95A6-59E55E6D8FB0}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7F141CAB-B1D3-4D7B-95A6-59E55E6D8FB0}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7F141CAB-B1D3-4D7B-95A6-59E55E6D8FB0}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7F141CAB-B1D3-4D7B-95A6-59E55E6D8FB0}.Release|Any CPU.Build.0 = Release|Any CPU
+		{2D98FF1A-A57A-48C5-BEBB-64C326C98A99}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{2D98FF1A-A57A-48C5-BEBB-64C326C98A99}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{2D98FF1A-A57A-48C5-BEBB-64C326C98A99}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{2D98FF1A-A57A-48C5-BEBB-64C326C98A99}.Release|Any CPU.Build.0 = Release|Any CPU
+		{5DC7E662-8A04-487B-8271-84EE55844C10}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{5DC7E662-8A04-487B-8271-84EE55844C10}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{5DC7E662-8A04-487B-8271-84EE55844C10}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{5DC7E662-8A04-487B-8271-84EE55844C10}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+EndGlobal

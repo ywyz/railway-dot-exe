@@ -47,12 +47,54 @@
 #include "PerfLogUnit.h"
 #include "Utilities.h"
 #include "InterfaceUnit.h"
+#include "Localization.h"
 
 #pragma package(smart_init)
 // ---------------------------------------------------------------------------
 
 TTrack *Track;
 TAllRoutes *AllRoutes;
+
+namespace
+{
+void ShowLocalizedTrackMessage(const UnicodeString &Key,
+                               const UnicodeString &EnglishFallback,
+                               UINT Flags = MB_OK | MB_ICONWARNING)
+{
+    if(Interface != NULL)
+    {
+        Interface->ShowLocalizedMessage(Key, Flags);
+    }
+    else
+    {
+        ::MessageBoxW(NULL, EnglishFallback.c_str(), L"Railway", Flags);
+    }
+}
+
+void ShowLocalizedTrackMessage(
+    const UnicodeString &Key,
+    const std::vector<RailOSLocalization::TFormatArgument> &Arguments,
+    const UnicodeString &EnglishFallback,
+    UINT Flags = MB_OK | MB_ICONWARNING)
+{
+    if(Interface != NULL)
+    {
+        Interface->ShowLocalizedMessage(Key, Arguments, Flags);
+    }
+    else
+    {
+        ::MessageBoxW(NULL, EnglishFallback.c_str(), L"Railway", Flags);
+    }
+}
+
+UnicodeString LocalizedTrackStatus(const UnicodeString &Key,
+                                   const UnicodeString &EnglishFallback)
+{
+    return Interface != NULL
+        ? Interface->LocalizedText(Key, EnglishFallback)
+        : EnglishFallback;
+}
+}
 
 // ---------------------------------------------------------------------------
 
@@ -2733,7 +2775,9 @@ bool TTrack::TryToConnectTrack(int Caller, bool &LocError, int &HLoc, int &VLoc,
     {
         if(GiveMessages)
         {
-            ShowMessage("Gaps must be set before track can be validated");
+            ShowLocalizedTrackMessage(
+                L"message.track.validation.gaps_required",
+                L"Gaps must be set before track can be validated");
         }
         Utilities->CallLogPop(1135);
         return(false);
@@ -2771,7 +2815,10 @@ bool TTrack::TryToConnectTrack(int Caller, bool &LocError, int &HLoc, int &VLoc,
 // here if pre-check successful
     if(!RepositionAndMapTrack(0))
     {
-        ShowMessage("Error in RepositionAndMapTrack during TryToConnectTrack.  Railway file is corrupt, further use may cause a system crash");
+        ShowLocalizedTrackMessage(
+            L"error.track.validation.corrupt_reposition",
+            L"Error in RepositionAndMapTrack during TryToConnectTrack. Railway file is corrupt; further use may cause a system crash.",
+            MB_OK | MB_ICONERROR);
         Utilities->CallLogPop(1138);
         return(false);
     }
@@ -2876,11 +2923,25 @@ bool TTrack::TryToConnectTrack(int Caller, bool &LocError, int &HLoc, int &VLoc,
             {
                 if(NoPlatsList.size() > 1)
                 {
-                    ShowMessage("Please note: the following locations have no platforms, trains won't be able to stop or pass there:-\n\n" + NoPlatsAnsiList + "\nThis message will not be shown again.");
+                    ShowLocalizedTrackMessage(
+                        L"message.track.validation.locations_without_platforms_plural",
+                        std::vector<RailOSLocalization::TFormatArgument>{
+                            RailOSLocalization::TFormatArgument(
+                                L"locations", UnicodeString(NoPlatsAnsiList))},
+                        L"Please note: the following locations have no platforms, trains won't be able to stop or pass there:-\n\n" +
+                            UnicodeString(NoPlatsAnsiList) +
+                            L"\nThis message will not be shown again.");
                 }
                 else
                 {
-                    ShowMessage("Please note: the following location has no platforms, trains won't be able to stop or pass there:-\n\n" + NoPlatsAnsiList + "\nThis message will not be shown again.");
+                    ShowLocalizedTrackMessage(
+                        L"message.track.validation.locations_without_platforms_singular",
+                        std::vector<RailOSLocalization::TFormatArgument>{
+                            RailOSLocalization::TFormatArgument(
+                                L"locations", UnicodeString(NoPlatsAnsiList))},
+                        L"Please note: the following location has no platforms, trains won't be able to stop or pass there:-\n\n" +
+                            UnicodeString(NoPlatsAnsiList) +
+                            L"\nThis message will not be shown again.");
                 }
                 Utilities->NoPlatsMessageSent = true;
             }
@@ -5385,7 +5446,9 @@ bool TTrack::LinkTrack(int Caller, bool &LocError, int &HLoc, int &VLoc, bool Fi
             int VecPos = GetVectorPositionFromTrackMap(14, NewHLoc, NewVLoc, ConnectionFoundFlag);
             if((TrackElementAt(1151, x).TrackType == Continuation) && (y == 0) && ConnectionFoundFlag)
             {
-                ShowMessage("Can't have a track element adjacent to a continuation exit");
+                ShowLocalizedTrackMessage(
+                    L"error.track.validation.adjacent_continuation_exit",
+                    L"Can't have a track element adjacent to a continuation exit");
                 HLoc = TrackElementAt(1152, x).HLoc;
                 VLoc = TrackElementAt(1153, x).VLoc;
                 LocError = true;
@@ -5416,21 +5479,27 @@ bool TTrack::LinkTrack(int Caller, bool &LocError, int &HLoc, int &VLoc, bool Fi
                 if(ExitSignal && IsLCAtHV(50, TrackElementAt(1158, VecPos).HLoc, TrackElementAt(1350, VecPos).VLoc))
                 {
                     // new in v2.4.0 - Krizar (Kristian Zarebski) found this error
-                    ShowMessage("Can't have an exit signal next to a level crossing - it can cause the train to foul the crossing in some circumstances");
+                    ShowLocalizedTrackMessage(
+                        L"error.track.validation.exit_signal_level_crossing",
+                        L"Can't have an exit signal next to a level crossing - it can cause the train to foul the crossing in some circumstances");
                     // otherwise when single route element removed in front of train the LC will start to close and the train will crash
                     TrackElementPositionsOK = false;
                 }
                 else if(((TrackElementAt(1159, x).TrackType == Points) || (TrackElementAt(1160, x).TrackType == SignalPost) || (TrackElementAt(1161, x).TrackType == Crossover))
                         && (TrackElementAt(1162, VecPos).TrackType == Buffers))
                 {
-                    ShowMessage("Can't have points, crossover or signal next to buffers - need room for a train without fouling");
+                    ShowLocalizedTrackMessage(
+                        L"error.track.validation.complex_element_buffers",
+                        L"Can't have points, crossover or signal next to buffers - need room for a train without fouling");
                     // need room for a train (2 elements) without fouling points or signals
                     TrackElementPositionsOK = false;
                 }
                 else if(((TrackElementAt(1163, x).TrackType == Points) || (TrackElementAt(1164, x).TrackType == SignalPost) || (TrackElementAt(1165, x).TrackType == Crossover) ||
                          (TrackElementAt(1166, x).TrackType == Bridge)) && (TrackElementAt(1167, VecPos).TrackType == Continuation))
                 {
-                    ShowMessage("Can't have points, crossover, bridge or signal next to a continuation - it can cause route setting problems");
+                    ShowLocalizedTrackMessage(
+                        L"error.track.validation.complex_element_continuation",
+                        L"Can't have points, crossover, bridge or signal next to a continuation - it can cause route setting problems");
                     // route setting won't allow an end of route selection adjacent to an existing route, which would happen
                     // if continuation next to a signal; also none of these can be a named location, and a continuation can
                     // be named but needs the adjacent element named too
@@ -5439,7 +5508,9 @@ bool TTrack::LinkTrack(int Caller, bool &LocError, int &HLoc, int &VLoc, bool Fi
                 else if((TrackElementAt(1168, x).TrackType == SignalPost) && (TrackElementAt(1169, VecPos).TrackType == SignalPost) &&
                         (TrackElementAt(1170, x).SpeedTag == TrackElementAt(1171, VecPos).SpeedTag))
                 {
-                    ShowMessage("Can't have two same-direction signals adjacent to each other as there is no room for a train between them");
+                    ShowLocalizedTrackMessage(
+                        L"error.track.validation.adjacent_same_direction_signals",
+                        L"Can't have two same-direction signals adjacent to each other as there is no room for a train between them");
                     // can't join a route to an existing route where the second signal is in an existing route and the first signal is
                     // selected - appears as trying to select a signal that is not the next in line from the starting signal
                     TrackElementPositionsOK = false;
@@ -5447,14 +5518,18 @@ bool TTrack::LinkTrack(int Caller, bool &LocError, int &HLoc, int &VLoc, bool Fi
 //removed at v2.15.0 as now have a warning for bridge either side of a signal, see below
 /*                else if((TrackElementAt(1172, x).Config[y] == Signal) && (TrackElementAt(1173, VecPos).TrackType == Bridge) && !Utilities->OverrideAndHideSignalBridgeMessage)
                 {
-                    ShowMessage("Bridge next to a signal - routes can't be truncated to this or other such signals.\n\nThis restriction can be removed or reinstated by pressing\nCTRL ALT 5.  When removed this message will not be shown again.");
+                    ShowLocalizedTrackMessage(
+                        L"error.track.validation.bridge_signal",
+                        L"Bridge next to a signal - routes can't be truncated to this or other such signals.\n\nThis restriction can be removed or reinstated by pressing\nCTRL ALT 5. When removed this message will not be shown again.");
                     // can't join a route to an existing route where the second signal is in an existing route and the first signal is
                     // selected - appears as trying to select a signal that is not the next in line from the starting signal
                     TrackElementPositionsOK = false;
                 }*/
                 else if((TrackElementAt(1564, x).TrackType == SignalPost) && (TrackElementAt(1565, VecPos).TrackType == Bridge) && !Utilities->OverrideAndHideSignalBridgeMessage) //added at v2.15.0
                 {
-                    ShowMessage("Bridge next to a signal - routes can't be truncated to this or other such signals.\n\nThis restriction can be removed or reinstated by pressing\nCTRL ALT 5.  When removed this message will not be shown again.");
+                    ShowLocalizedTrackMessage(
+                        L"error.track.validation.bridge_signal",
+                        L"Bridge next to a signal - routes can't be truncated to this or other such signals.\n\nThis restriction can be removed or reinstated by pressing\nCTRL ALT 5. When removed this message will not be shown again.");
                     // can't join a route to an existing route where the second signal is in an existing route and the first signal is
                     // selected - appears as trying to select a signal that is not the next in line from the starting signal
                     TrackElementPositionsOK = false;
@@ -5462,7 +5537,9 @@ bool TTrack::LinkTrack(int Caller, bool &LocError, int &HLoc, int &VLoc, bool Fi
                 else if(IsLCAtHV(45, TrackElementAt(1174, x).HLoc, TrackElementAt(1175, x).VLoc) && IsLCAtHV(46, TrackElementAt(1176, VecPos).HLoc, TrackElementAt(1177, VecPos).VLoc))
                 // true if a level crossing is present at both x and VecPos - can't have two adjacent level crossings on the same track
                 {
-                    ShowMessage("Can't have two level crossings adjacent to each other on the same track");
+                    ShowLocalizedTrackMessage(
+                        L"error.track.validation.adjacent_level_crossings",
+                        L"Can't have two level crossings adjacent to each other on the same track");
                     TrackElementPositionsOK = false;
                 }
                 // if failed then set the invert values for the offending element
@@ -9336,7 +9413,14 @@ bool TTrack::DuplicatedLocationName(int Caller, bool GiveMessage)
         {
             if(GiveMessage)
             {
-                ShowMessage("Please note that more than one instance of " + NameBeingChecked + " was found.  Location names must be unique before the railway can be saved as a .rly file");
+                ShowLocalizedTrackMessage(
+                    L"error.track.location_name.duplicate",
+                    std::vector<RailOSLocalization::TFormatArgument>{
+                        RailOSLocalization::TFormatArgument(
+                            L"location", UnicodeString(NameBeingChecked))},
+                    L"Please note that more than one instance of " +
+                        UnicodeString(NameBeingChecked) +
+                        L" was found. Location names must be unique before the railway can be saved as a .rly file");
             }
             Utilities->CallLogPop(2255);
             return(true);
@@ -9352,7 +9436,14 @@ bool TTrack::DuplicatedLocationName(int Caller, bool GiveMessage)
             {
                 if(GiveMessage)
                 {
-                    ShowMessage("Please note that more than one instance of " + NameBeingChecked + " was found.  Location names must be unique before the railway can be saved as a .rly file");
+                    ShowLocalizedTrackMessage(
+                        L"error.track.location_name.duplicate",
+                        std::vector<RailOSLocalization::TFormatArgument>{
+                            RailOSLocalization::TFormatArgument(
+                                L"location", UnicodeString(NameBeingChecked))},
+                        L"Please note that more than one instance of " +
+                            UnicodeString(NameBeingChecked) +
+                            L" was found. Location names must be unique before the railway can be saved as a .rly file");
                 }
                 Utilities->CallLogPop(2256);
                 return(true);
@@ -12024,21 +12115,21 @@ the lead element of the front train will be at the location if it is possible.
         RearTrainRearPos = MidElement;
         if(FwdDerail1 || FwdDerail2)
         {
-            TrainController->StopTTClockMessage(159, HeadCode + " unable to split at " + LocationName + ", points set wrongly ahead of train.  Please change these points to allow the split.");
+            TrainController->StopTTClockUnicodeMessage(159, HeadCode + " unable to split at " + LocationName + ", points set wrongly ahead of train.  Please change these points to allow the split.");
             TemporaryDelay = true;
             Utilities->CallLogPop(2661);     //may be able to split further back but leave as is to avoid complication
             return(true);
         }
         if(OtherTrainOnTrack(6, FwdPos[1], FwdPos1EntryPos, TrainID))
         {
-            TrainController->StopTTClockMessage(160, HeadCode + " unable to split at " + LocationName + " because another train is obstructing ahead of this train.  Please move the obstructing train to allow the split.");
+            TrainController->StopTTClockUnicodeMessage(160, HeadCode + " unable to split at " + LocationName + " because another train is obstructing ahead of this train.  Please move the obstructing train to allow the split.");
             TemporaryDelay = true;
             Utilities->CallLogPop(2662);     //may be able to split further back but leave as is to avoid complication
             return(true);
         }
         if(OtherTrainOnTrack(7, FwdPos[2], FwdPos2ExitPos, TrainID))
         {
-            TrainController->StopTTClockMessage(161, HeadCode + " unable to split at " + LocationName + " because another train is obstructing ahead of this train.  Please move the obstructing train to allow the split.");
+            TrainController->StopTTClockUnicodeMessage(161, HeadCode + " unable to split at " + LocationName + " because another train is obstructing ahead of this train.  Please move the obstructing train to allow the split.");
             TemporaryDelay = true;
             Utilities->CallLogPop(2663);     //may be able to split further back but leave as is to avoid complication
             return(true);
@@ -12055,28 +12146,28 @@ the lead element of the front train will be at the location if it is possible.
         RearTrainRearPos = RwdPos[1];
         if(FwdDerail1)
         {
-            TrainController->StopTTClockMessage(162, HeadCode + " unable to split at " + LocationName + ", points set wrongly ahead of train.  Please change these points to allow the split.");
+            TrainController->StopTTClockUnicodeMessage(162, HeadCode + " unable to split at " + LocationName + ", points set wrongly ahead of train.  Please change these points to allow the split.");
             TemporaryDelay = true;
             Utilities->CallLogPop(2665);     //may be able to split further back but leave as is to avoid complication
             return(true);
         }
         if(RwdDerail1)
         {
-            TrainController->StopTTClockMessage(163, HeadCode + " unable to split at " + LocationName + ", points set wrongly behind train.  Please change these points to allow the split.");
+            TrainController->StopTTClockUnicodeMessage(163, HeadCode + " unable to split at " + LocationName + ", points set wrongly behind train.  Please change these points to allow the split.");
             TemporaryDelay = true;
             Utilities->CallLogPop(2666);     //may be able to split further back but leave as is to avoid complication
             return(true);
         }
         if(OtherTrainOnTrack(8, FwdPos[1], FwdPos1EntryPos, TrainID))
         {
-            TrainController->StopTTClockMessage(164, HeadCode + " unable to split at " + LocationName + " because another train is obstructing ahead of this train.  Please move the obstructing train to allow the split.");
+            TrainController->StopTTClockUnicodeMessage(164, HeadCode + " unable to split at " + LocationName + " because another train is obstructing ahead of this train.  Please move the obstructing train to allow the split.");
             TemporaryDelay = true;
             Utilities->CallLogPop(2667);     //may be able to split further back but leave as is to avoid complication
             return(true);
         }
         if(OtherTrainOnTrack(9, RwdPos[1], RwdPos1ExitPos, TrainID))
         {
-            TrainController->StopTTClockMessage(165, HeadCode + " unable to split at " + LocationName + " because another train is obstructing behind this train.  Please move the obstructing train to allow the split.");
+            TrainController->StopTTClockUnicodeMessage(165, HeadCode + " unable to split at " + LocationName + " because another train is obstructing behind this train.  Please move the obstructing train to allow the split.");
             TemporaryDelay = true;
             Utilities->CallLogPop(2668);     //may be able to split further back but leave as is to avoid complication
             return(true);
@@ -12093,21 +12184,21 @@ the lead element of the front train will be at the location if it is possible.
         RearTrainRearPos = RwdPos[2];
         if(RwdDerail1 || RwdDerail2)
         {
-            TrainController->StopTTClockMessage(166, HeadCode + " unable to split at " + LocationName + ", points set wrongly behind train.  Please change these points to allow the split.");
+            TrainController->StopTTClockUnicodeMessage(166, HeadCode + " unable to split at " + LocationName + ", points set wrongly behind train.  Please change these points to allow the split.");
             TemporaryDelay = true;
             Utilities->CallLogPop(2670);     //may be able to split further back but leave as is to avoid complication
             return(true);
         }
         if(OtherTrainOnTrack(10, RwdPos[1], RwdPos1ExitPos, TrainID))
         {
-            TrainController->StopTTClockMessage(167, HeadCode + " unable to split at " + LocationName + " because another train is obstructing behind this train.  Please move the obstructing train to allow the split.");
+            TrainController->StopTTClockUnicodeMessage(167, HeadCode + " unable to split at " + LocationName + " because another train is obstructing behind this train.  Please move the obstructing train to allow the split.");
             TemporaryDelay = true;
             Utilities->CallLogPop(2671);     //may be able to split further back but leave as is to avoid complication
             return(true);
         }
         if(OtherTrainOnTrack(11, RwdPos[2], RwdPos2EntryPos, TrainID))
         {
-            TrainController->StopTTClockMessage(168, HeadCode + " unable to split at " + LocationName + " because another train is obstructing behind this train.  Please move the obstructing train to allow the split.");
+            TrainController->StopTTClockUnicodeMessage(168, HeadCode + " unable to split at " + LocationName + " because another train is obstructing behind this train.  Please move the obstructing train to allow the split.");
             TemporaryDelay = true;
             Utilities->CallLogPop(2672);     //may be able to split further back but leave as is to avoid complication
             return(true);
@@ -12125,21 +12216,21 @@ the lead element of the front train will be at the location if it is possible.
         RearTrainRearPos = MidElement;
         if(FwdDerail1 || FwdDerail2)
         {
-            TrainController->StopTTClockMessage(169, HeadCode + " unable to split at " + LocationName + ", points set wrongly ahead of train.  Please change these points to allow the split.");
+            TrainController->StopTTClockUnicodeMessage(169, HeadCode + " unable to split at " + LocationName + ", points set wrongly ahead of train.  Please change these points to allow the split.");
             TemporaryDelay = true;
             Utilities->CallLogPop(2674);     //may be able to split further back but leave as is to avoid complication
             return(true);
         }
         if(OtherTrainOnTrack(12, FwdPos[1], FwdPos1EntryPos, TrainID))
         {
-            TrainController->StopTTClockMessage(170, HeadCode + " unable to split at " + LocationName + " because another train is obstructing ahead of this train.  Please move the obstructing train to allow the split.");
+            TrainController->StopTTClockUnicodeMessage(170, HeadCode + " unable to split at " + LocationName + " because another train is obstructing ahead of this train.  Please move the obstructing train to allow the split.");
             TemporaryDelay = true;
             Utilities->CallLogPop(2675);     //may be able to split further back but leave as is to avoid complication
             return(true);
         }
         if(OtherTrainOnTrack(13, FwdPos[2], FwdPos2ExitPos, TrainID))
         {
-            TrainController->StopTTClockMessage(171, HeadCode + " unable to split at " + LocationName + " because another train is obstructing ahead of this train.  Please move the obstructing train to allow the split.");
+            TrainController->StopTTClockUnicodeMessage(171, HeadCode + " unable to split at " + LocationName + " because another train is obstructing ahead of this train.  Please move the obstructing train to allow the split.");
             TemporaryDelay = true;
             Utilities->CallLogPop(2676);     //may be able to split further back but leave as is to avoid complication
             return(true);
@@ -12156,28 +12247,28 @@ the lead element of the front train will be at the location if it is possible.
         RearTrainRearPos = RwdPos[1];
         if(FwdDerail1)
         {
-            TrainController->StopTTClockMessage(172, HeadCode + " unable to split at " + LocationName + ", points set wrongly ahead of train.  Please change these points to allow the split.");
+            TrainController->StopTTClockUnicodeMessage(172, HeadCode + " unable to split at " + LocationName + ", points set wrongly ahead of train.  Please change these points to allow the split.");
             TemporaryDelay = true;
             Utilities->CallLogPop(2678);     //may be able to split further back but leave as is to avoid complication
             return(true);
         }
         if(RwdDerail1)
         {
-            TrainController->StopTTClockMessage(173, HeadCode + " unable to split at " + LocationName + ", points set wrongly behind train.  Please change these points to allow the split.");
+            TrainController->StopTTClockUnicodeMessage(173, HeadCode + " unable to split at " + LocationName + ", points set wrongly behind train.  Please change these points to allow the split.");
             TemporaryDelay = true;
             Utilities->CallLogPop(2679);     //may be able to split further back but leave as is to avoid complication
             return(true);
         }
         if(OtherTrainOnTrack(14, FwdPos[1], FwdPos1EntryPos, TrainID))
         {
-            TrainController->StopTTClockMessage(174, HeadCode + " unable to split at " + LocationName + " because another train is obstructing ahead of this train.  Please move the obstructing train to allow the split.");
+            TrainController->StopTTClockUnicodeMessage(174, HeadCode + " unable to split at " + LocationName + " because another train is obstructing ahead of this train.  Please move the obstructing train to allow the split.");
             TemporaryDelay = true;
             Utilities->CallLogPop(2680);     //may be able to split further back but leave as is to avoid complication
             return(true);
         }
         if(OtherTrainOnTrack(15, RwdPos[1], RwdPos1ExitPos, TrainID))
         {
-            TrainController->StopTTClockMessage(175, HeadCode + " unable to split at " + LocationName + " because another train is obstructing behind this train.  Please move the obstructing train to allow the split.");
+            TrainController->StopTTClockUnicodeMessage(175, HeadCode + " unable to split at " + LocationName + " because another train is obstructing behind this train.  Please move the obstructing train to allow the split.");
             TemporaryDelay = true;
             Utilities->CallLogPop(2681);     //may be able to split further back but leave as is to avoid complication
             return(true);
@@ -12821,7 +12912,7 @@ void TTrack::RepairFailedSignals(TFailedElementVector::iterator FPVIt) //added a
 
     Display->WarningLog(20, Utilities->Format96HHMMSS(TrainController->TTClockTime) + ": Signal at " + TE.ElementID + " restored to full working order");
     PerfLogForm->PerformanceLog(43, Utilities->Format96HHMMSS(TrainController->TTClockTime) + ": Signal at " + TE.ElementID + " restored to full working order");
-    TrainController->StopTTClockMessage(130, "Signal at " + TE.ElementID + " restored to full working order.");
+    TrainController->StopTTClockUnicodeMessage(130, "Signal at " + TE.ElementID + " restored to full working order.");
     AllRoutes->RebuildRailwayFlag = true;
     // to force ClearandRebuildRailway at next clock tick if not in zoom-out mode, to plot Signals without failed graphic
     Utilities->CallLogPop(2519);
@@ -12851,7 +12942,7 @@ void TTrack::RepairFailedPoints(TFailedElementVector::iterator FPVIt) //added at
 
     Display->WarningLog(15, Utilities->Format96HHMMSS(TrainController->TTClockTime) + ": Points at " + TE.ElementID + " restored to full working order");
     PerfLogForm->PerformanceLog(38, Utilities->Format96HHMMSS(TrainController->TTClockTime) + ": Points at " + TE.ElementID + " restored to full working order");
-    TrainController->StopTTClockMessage(123, "Points at " + TE.ElementID + " restored to full working order.");
+    TrainController->StopTTClockUnicodeMessage(123, "Points at " + TE.ElementID + " restored to full working order.");
     AllRoutes->RebuildRailwayFlag = true;
     // to force ClearandRebuildRailway at next clock tick if not in zoom-out mode, to plot points without failed graphic
     Utilities->CallLogPop(2518);
@@ -12879,7 +12970,7 @@ void TTrack::RepairTSR(TFailedElementVector::iterator FPVIt) //added at v2.13.0
 
     Display->WarningLog(21, Utilities->Format96HHMMSS(TrainController->TTClockTime) + ": Temporary Speed Restriction at " + TE.ElementID + " lifted, track restored to full working order");
     PerfLogForm->PerformanceLog(44, Utilities->Format96HHMMSS(TrainController->TTClockTime) + ": Temporary Speed Restriction at " + TE.ElementID + " lifted, track restored to full working order");
-    TrainController->StopTTClockMessage(131, "Temporary Speed Restriction at " + TE.ElementID + " lifted, track restored to full working order.");
+    TrainController->StopTTClockUnicodeMessage(131, "Temporary Speed Restriction at " + TE.ElementID + " lifted, track restored to full working order.");
     AllRoutes->RebuildRailwayFlag = true;
     // to force ClearandRebuildRailway at next clock tick if not in zoom-out mode, to plot points without failed graphic
     Utilities->CallLogPop(2520);
@@ -13037,7 +13128,7 @@ bool TOnePrefDir::GetPrefDirStartElement(int Caller, int HLoc, int VLoc) // Retu
 /* it can be points so drop the code below - all exits are checked, no assumptions are made about the exit position of the start element
       if(TrackElement.TrackType == Points)
        {
-       ShowMessage("Can't start on points");//because if PrefDir leads away from the leading edge
+       ShowLocalizedTrackMessage(L"error.route.start_on_points", L"Can't start on points");//because if PrefDir leads away from the leading edge
        //it isn't known which trailing edge is the required PrefDir - could use the straight as
        //default but may already be a PrefDir up to the diverging edge, then will have a mismatch,
        //best to prevent it to avoid problems
@@ -13124,7 +13215,7 @@ bool TOnePrefDir::GetNextPrefDirElement(int Caller, int HLoc, int VLoc, bool &Fi
       check & TotalSearchCounts check
       if((abs(TrackElement.HLoc - StartPrefDirElement.HLoc) > 120) || (abs(TrackElement.VLoc - StartPrefDirElement.VLoc) > 120))
        {
-       ShowMessage("Unable to reach the selected element - too far ahead");
+       ShowLocalizedTrackMessage(L"error.route.selected_element_too_far", L"Unable to reach the selected element - too far ahead");
        Utilities->CallLogPop(1692);
        return false;
        }
@@ -14515,7 +14606,7 @@ void TOnePrefDir::RebuildPrefDirVector(int Caller)
         else
         {
 //            throw Exception("Error in RebuildPrefDirVector - PrefDirVector is unsafe");   //dropped at v2.23.4 & replaced with the below
-            ShowMessage("Errors found in the preferred direction file, preferred directions will be cleared");
+            ShowLocalizedTrackMessage(L"error.preferred_direction.file_errors", L"Errors were found in the preferred-direction file; preferred directions will be cleared");
             ClearPrefDir(); // also clears multimap
         }
     }
@@ -14572,7 +14663,7 @@ void TOnePrefDir::CheckPrefDirAgainstTrackVector(int Caller)
     }
     if(DiscrepancyFound)
     {
-        ShowMessage("Discrepancies found in the preferred direction file, preferred directions will be cleared");
+        ShowLocalizedTrackMessage(L"error.preferred_direction.file_discrepancies", L"Discrepancies were found in the preferred-direction file; preferred directions will be cleared");
         ClearPrefDir(); // also clears multimap
     }
     Utilities->CallLogPop(1436);
@@ -15909,26 +16000,26 @@ bool TOneRoute::GetPreferredRouteStartElement(int Caller, int HLoc, int VLoc, TO
     }
     if(AutoSigsFlag && (TrackElement.TrackType == Buffers)) // added at v1.2.0
     {
-        TrainController->StopTTClockMessage(80, "Can't create an automatic signal route from buffers");
+        TrainController->StopTTClockUnicodeMessage(80, LocalizedTrackStatus(L"error.route.auto_from_buffers", L"Can't create an automatic signal route from buffers"));
         Utilities->CallLogPop(1996);
         return(false);
     }
     else if((TrackElement.TrackType != SignalPost) && (TrackElement.TrackType != Buffers) && (TrackElement.TrackType != Continuation))
     {
-        TrainController->StopTTClockMessage(7, "Must select a valid signal, buffers or continuation to start or add to a route, or points to change them");
+        TrainController->StopTTClockUnicodeMessage(7, LocalizedTrackStatus(L"error.route.select_valid_start", L"Must select a valid signal, buffers or continuation to start or add to a route, or points to change them"));
         Utilities->CallLogPop(200);
         return(false);
     }
     if(Track->IsLCAtHV(18, HLoc, VLoc))
     {
-        TrainController->StopTTClockMessage(73, "Can't start a route on a level crossing");
+        TrainController->StopTTClockUnicodeMessage(73, LocalizedTrackStatus(L"error.route.start_level_crossing", L"Can't start a route on a level crossing"));
         Utilities->CallLogPop(1909);
         return(false);
     }
 // check if selected a train & disallow if so
     if(TrackElement.TrainIDOnElement > -1)
     {
-        TrainController->StopTTClockMessage(9, "Can't start a route on a train");
+        TrainController->StopTTClockUnicodeMessage(9, LocalizedTrackStatus(L"error.route.start_on_train", L"Can't start a route on a train"));
         Utilities->CallLogPop(202);
         return(false);
     }
@@ -15938,13 +16029,13 @@ bool TOneRoute::GetPreferredRouteStartElement(int Caller, int HLoc, int VLoc, TO
 
     if(AllRoutes->IsElementInLockedRouteGetPrefDirElementGetLockedVectorNumber(1, TrackVectorPosition, 0, PrefDirElement, LockedVectorNumber))
     {
-        TrainController->StopTTClockMessage(10, "Can't start a route on a locked route");
+        TrainController->StopTTClockUnicodeMessage(10, LocalizedTrackStatus(L"error.route.start_locked", L"Can't start a route on a locked route"));
         Utilities->CallLogPop(203);
         return(false);
     }
     if(AllRoutes->IsElementInLockedRouteGetPrefDirElementGetLockedVectorNumber(2, TrackVectorPosition, 1, PrefDirElement, LockedVectorNumber))
     {
-        TrainController->StopTTClockMessage(11, "Can't start a route on a locked route");
+        TrainController->StopTTClockUnicodeMessage(11, LocalizedTrackStatus(L"error.route.start_locked", L"Can't start a route on a locked route"));
         Utilities->CallLogPop(204);
         return(false);
     }
@@ -15997,7 +16088,7 @@ bool TOneRoute::GetPreferredRouteStartElement(int Caller, int HLoc, int VLoc, TO
 
     if(!InPrefDirFlag)
     {
-        TrainController->StopTTClockMessage(12, "Route and preferred direction mismatch. If no preferred direction then only red routes can be used. Green and blue route directions must correspond to the preferred direction.");
+        TrainController->StopTTClockUnicodeMessage(12, LocalizedTrackStatus(L"error.route.preferred_direction_mismatch", L"Route and preferred direction mismatch. If no preferred direction then only red routes can be used. Green and blue route directions must correspond to the preferred direction."));
         Utilities->CallLogPop(205);
         return(false);
     }
@@ -16013,14 +16104,14 @@ bool TOneRoute::GetPreferredRouteStartElement(int Caller, int HLoc, int VLoc, TO
     {
         if(RoutePair.second != AllRoutes->GetFixedRouteAt(1, RoutePair.first).PrefDirSize() - 1) // not last element in existing route so no good
         {
-            TrainController->StopTTClockMessage(13, "Can't start a route within or at the start of an existing route");
+            TrainController->StopTTClockUnicodeMessage(13, LocalizedTrackStatus(L"error.route.start_inside_existing", L"Can't start a route within or at the start of an existing route"));
             Utilities->CallLogPop(206);
             return(false);
         }
         TPrefDirElement RouteElement = AllRoutes->GetFixedRouteAt(2, RoutePair.first).GetFixedPrefDirElementAt(29, RoutePair.second);
         if(RouteElement.Conn[RouteElement.XLinkPos] < 0) // last element in existing route but nowhere to go!
         {
-            TrainController->StopTTClockMessage(14, "No forward connection from this position");
+            TrainController->StopTTClockUnicodeMessage(14, LocalizedTrackStatus(L"error.route.no_forward_connection", L"No forward connection from this position"));
             Utilities->CallLogPop(207);
             return(false);
         }
@@ -16028,7 +16119,7 @@ bool TOneRoute::GetPreferredRouteStartElement(int Caller, int HLoc, int VLoc, TO
                                                                                               RouteElement.ConnLinkPos[RouteElement.XLinkPos])))
         // last element in existing route but that route linked to another route (or a non-bridge 2-track element containing a route) so no good
         {  //dropped at v2.20.2 as wouldn't allow a route to be built from here anyway
-//            TrainController->StopTTClockMessage(15, "Can't start a route at an element that links forward into an existing route");
+//            TrainController->StopTTClockUnicodeMessage(15, "Can't start a route at an element that links forward into an existing route");
 //            Utilities->CallLogPop(208);
 //            return(false);
         }
@@ -16053,13 +16144,13 @@ bool TOneRoute::GetPreferredRouteStartElement(int Caller, int HLoc, int VLoc, TO
             FirstElement = AllRoutes->GetFixedRouteAt(5, a).GetFixedPrefDirElementAt(31, 0);
             if((StartElement1.Conn[0] > -1) && (StartElement1.Conn[0] == FirstElement.TrackVectorPosition))
             {
-                TrainController->StopTTClockMessage(16, "Can't make selection adjacent to start of another route");
+                TrainController->StopTTClockUnicodeMessage(16, LocalizedTrackStatus(L"error.route.selection_adjacent_start", L"Can't make selection adjacent to start of another route"));
                 Utilities->CallLogPop(210);
                 return(false);
             }
             if((StartElement1.Conn[1] > -1) && (StartElement1.Conn[1] == FirstElement.TrackVectorPosition))
             {
-                TrainController->StopTTClockMessage(17, "Can't make selection adjacent to start of another route");
+                TrainController->StopTTClockUnicodeMessage(17, LocalizedTrackStatus(L"error.route.selection_adjacent_start", L"Can't make selection adjacent to start of another route"));
                 Utilities->CallLogPop(211);
                 return(false);
             }
@@ -16071,7 +16162,7 @@ bool TOneRoute::GetPreferredRouteStartElement(int Caller, int HLoc, int VLoc, TO
             LastElement = AllRoutes->GetFixedRouteAt(6, a).GetFixedPrefDirElementAt(32, AllRoutes->GetFixedRouteAt(7, a).PrefDirSize() - 1);
             if(LastElement.Conn[LastElement.XLinkPos] == StartRoutePosition)
             {
-                TrainController->StopTTClockMessage(18, "Can't start a route adjacent to the end of an existing route");
+                TrainController->StopTTClockUnicodeMessage(18, LocalizedTrackStatus(L"error.route.start_adjacent_end", L"Can't start a route adjacent to the end of an existing route"));
                 Utilities->CallLogPop(212);
                 return(false);
             }
@@ -16137,7 +16228,7 @@ bool TOneRoute::GetNextPreferredRouteElement(int Caller, int HLoc, int VLoc, TOn
     }
     if(Track->IsLCAtHV(19, HLoc, VLoc))
     {
-        TrainController->StopTTClockMessage(72, "Can't end a route on a level crossing");
+        TrainController->StopTTClockUnicodeMessage(72, LocalizedTrackStatus(L"error.route.end_level_crossing", L"Can't end a route on a level crossing"));
         Utilities->CallLogPop(1908);
         return(false);
     }
@@ -16151,21 +16242,21 @@ bool TOneRoute::GetNextPreferredRouteElement(int Caller, int HLoc, int VLoc, TOn
     {
         if(TrackElement.TrackType == Buffers)
         {
-            TrainController->StopTTClockMessage(19, "Can't create an automatic signal route into buffers");
+            TrainController->StopTTClockUnicodeMessage(19, LocalizedTrackStatus(L"error.route.auto_into_buffers", L"Can't create an automatic signal route into buffers"));
             Utilities->CallLogPop(216);
             return(false);
         }
     }
     if((TrackElement.TrackType != SignalPost) && (TrackElement.TrackType != Buffers) && (TrackElement.TrackType != Continuation))
     {
-        TrainController->StopTTClockMessage(20, "Must select a valid signal, buffers or continuation");
+        TrainController->StopTTClockUnicodeMessage(20, LocalizedTrackStatus(L"error.route.select_valid_end", L"Must select a valid signal, buffers or continuation"));
         Utilities->CallLogPop(217);
         return(false);
     }
 // check if train on element
     if(TrackElement.TrainIDOnElement > -1)
     {
-        TrainController->StopTTClockMessage(22, "Can't end a route on a train");
+        TrainController->StopTTClockUnicodeMessage(22, LocalizedTrackStatus(L"error.route.end_on_train", L"Can't end a route on a train"));
         Utilities->CallLogPop(219);
         return(false);
     }
@@ -16203,7 +16294,7 @@ bool TOneRoute::GetNextPreferredRouteElement(int Caller, int HLoc, int VLoc, TOn
     }
     if(!InPrefDirFlag)
     {
-        TrainController->StopTTClockMessage(23, "Route and preferred direction mismatch. If no preferred direction then only red routes can be used. Green and blue route directions must correspond to the preferred direction.");
+        TrainController->StopTTClockUnicodeMessage(23, LocalizedTrackStatus(L"error.route.preferred_direction_mismatch", L"Route and preferred direction mismatch. If no preferred direction then only red routes can be used. Green and blue route directions must correspond to the preferred direction."));
         Utilities->CallLogPop(220);
         return(false);
     }
@@ -16216,7 +16307,7 @@ bool TOneRoute::GetNextPreferredRouteElement(int Caller, int HLoc, int VLoc, TOn
     {
         if(RoutePair.second != 0) // not first element in existing route so no good
         {
-            TrainController->StopTTClockMessage(24, "Can't end a route within or at the end of an existing route");
+            TrainController->StopTTClockUnicodeMessage(24, LocalizedTrackStatus(L"error.route.end_inside_existing", L"Can't end a route within or at the end of an existing route"));
             Utilities->CallLogPop(221);
             return(false);
         }
@@ -16227,7 +16318,7 @@ bool TOneRoute::GetNextPreferredRouteElement(int Caller, int HLoc, int VLoc, TOn
         // discovered when timetable building for Joshua Coupe's railway.  Also affects non-preferred routes - see below
         // first element in existing route but that route linked to another route (or a non-bridge 2-track element containing a route) so no good
         {
-            TrainController->StopTTClockMessage(25, "Can't start a route within or at the end of an existing route");
+            TrainController->StopTTClockUnicodeMessage(25, LocalizedTrackStatus(L"error.route.start_at_existing_end", L"Can't start a route within or at the end of an existing route"));
             Utilities->CallLogPop(222);
             return(false);
         }
@@ -16264,7 +16355,7 @@ bool TOneRoute::GetNextPreferredRouteElement(int Caller, int HLoc, int VLoc, TOn
       check & TotalSearchCounts check
       if((abs(EndElement1.HLoc - StartElement1.HLoc) > 120) || (abs(EndElement1.VLoc - StartElement1.VLoc) > 120))
        {
-       TrainController->StopTTClockMessage(65, "Unable to reach the selected element - too far ahead");
+       TrainController->StopTTClockUnicodeMessage(65, LocalizedTrackStatus(L"error.route.selected_element_too_far", L"Unable to reach the selected element - too far ahead"));
        Utilities->CallLogPop(1693);
        return false;
        }
@@ -16280,7 +16371,7 @@ bool TOneRoute::GetNextPreferredRouteElement(int Caller, int HLoc, int VLoc, TOn
            &&  // changed at v1.3.1 to allow a route end adjacent to an element with a route that doesn't link to the ending route
            (EndElement1.ConnLinkPos[EndElement1.XLinkPos] == AdjLinkPos))
         {
-            TrainController->StopTTClockMessage(26, "Can't end a route adjacent to the start of an existing route");
+            TrainController->StopTTClockUnicodeMessage(26, LocalizedTrackStatus(L"error.route.end_adjacent_start", L"Can't end a route adjacent to the start of an existing route"));
             Utilities->CallLogPop(223);
             return(false);
         }
@@ -16290,7 +16381,7 @@ bool TOneRoute::GetNextPreferredRouteElement(int Caller, int HLoc, int VLoc, TOn
                 && // changed at v1.3.1 to allow a route end adjacent to an element with a route that doesn't link to the ending route
                 (EndElement2.Conn[EndElement2.XLinkPos] == AdjPosition) && (EndElement2.ConnLinkPos[EndElement2.XLinkPos] == AdjLinkPos))
         {
-            TrainController->StopTTClockMessage(27, "Can't end a route adjacent to the start of an existing route");
+            TrainController->StopTTClockUnicodeMessage(27, LocalizedTrackStatus(L"error.route.end_adjacent_start", L"Can't end a route adjacent to the start of an existing route"));
             Utilities->CallLogPop(224);
             return(false);
         }
@@ -16298,7 +16389,7 @@ bool TOneRoute::GetNextPreferredRouteElement(int Caller, int HLoc, int VLoc, TOn
         TPrefDirElement EndOfRouteElement = AllRoutes->GetFixedRouteAt(10, a).GetFixedPrefDirElementAt(37, AllRoutes->GetFixedRouteAt(11, a).PrefDirSize() - 1);
         if((EndOfRouteElement.Config[EndOfRouteElement.XLinkPos] != End) && (EndOfRouteElement.Conn[EndOfRouteElement.XLinkPos] == EndPosition))
         {
-            TrainController->StopTTClockMessage(28, "Can't end a route adjacent to the end of an existing route");
+            TrainController->StopTTClockUnicodeMessage(28, LocalizedTrackStatus(L"error.route.end_adjacent_end", L"Can't end a route adjacent to the end of an existing route"));
             Utilities->CallLogPop(225);
             return(false);
         }
@@ -16307,7 +16398,7 @@ bool TOneRoute::GetNextPreferredRouteElement(int Caller, int HLoc, int VLoc, TOn
 // check for same route as start element
     if((ReqPosRouteID > -1) && (ReqPosRouteID == StartSelectionRouteID))
     {
-        TrainController->StopTTClockMessage(29, "Can't select same route as started in");
+        TrainController->StopTTClockUnicodeMessage(29, LocalizedTrackStatus(L"error.route.same_as_start", L"Can't select same route as started in"));
         Utilities->CallLogPop(226);
         return(false);
     }
@@ -16316,7 +16407,7 @@ bool TOneRoute::GetNextPreferredRouteElement(int Caller, int HLoc, int VLoc, TOn
     {
         if(AllRoutes->CheckForLoopingRoute(0, EndElement1.GetTrackVectorPosition(), EndElement1.GetXLinkPos(), StartElement1.GetTrackVectorPosition()))
         {
-            TrainController->StopTTClockMessage(69, "Can't create a route that loops back on itself");
+            TrainController->StopTTClockUnicodeMessage(69, LocalizedTrackStatus(L"error.route.loop", L"Can't create a route that loops back on itself"));
             Utilities->CallLogPop(1844);
             return(false);
         }
@@ -16335,7 +16426,7 @@ bool TOneRoute::GetNextPreferredRouteElement(int Caller, int HLoc, int VLoc, TOn
                 if(NewFailedPointsTVPos > -1)
                 {
                     TTrackElement TE = Track->TrackElementAt(1478, NewFailedPointsTVPos);
-                    TrainController->StopTTClockMessage(97, "Points at " + TE.ElementID +
+                    TrainController->StopTTClockUnicodeMessage(97, "Points at " + TE.ElementID +
                         " failed during route setting.");
                     Utilities->CallLogPop(2488);
                     return(false);
@@ -16348,7 +16439,7 @@ bool TOneRoute::GetNextPreferredRouteElement(int Caller, int HLoc, int VLoc, TOn
         else if(!Track->SuppressRouteFailMessage)
         {
             //corrected at v2.7.0 - brackets were missed earlier so if SearchForPreferredRoute failed & else condition failed too then returned false with no message
-            TrainController->StopTTClockMessage(30, Track->RouteFailMessage);
+            TrainController->StopTTClockUnicodeMessage(30, Track->RouteFailMessage);
             Utilities->CallLogPop(228);
             return(false);
         }
@@ -16371,7 +16462,7 @@ bool TOneRoute::GetNextPreferredRouteElement(int Caller, int HLoc, int VLoc, TOn
                     if(NewFailedPointsTVPos > -1)
                     {
                         TTrackElement TE = Track->TrackElementAt(1480, NewFailedPointsTVPos);
-                        TrainController->StopTTClockMessage(99, "Points at " + TE.ElementID +
+                        TrainController->StopTTClockUnicodeMessage(99, "Points at " + TE.ElementID +
                             " failed during route setting.");
                         Utilities->CallLogPop(2490);
                         return(false);
@@ -16385,7 +16476,7 @@ bool TOneRoute::GetNextPreferredRouteElement(int Caller, int HLoc, int VLoc, TOn
             {
                 if(!Track->SuppressRouteFailMessage)
                 {
-                    TrainController->StopTTClockMessage(31, Track->RouteFailMessage);
+                    TrainController->StopTTClockUnicodeMessage(31, Track->RouteFailMessage);
                 }
                 Utilities->CallLogPop(230);
                 return(false);
@@ -16402,7 +16493,7 @@ bool TOneRoute::GetNextPreferredRouteElement(int Caller, int HLoc, int VLoc, TOn
                     if(NewFailedPointsTVPos > -1)
                     {
                         TTrackElement TE = Track->TrackElementAt(1482, NewFailedPointsTVPos);
-                        TrainController->StopTTClockMessage(101, "Points at " + TE.ElementID +
+                        TrainController->StopTTClockUnicodeMessage(101, "Points at " + TE.ElementID +
                             " failed during route setting.");
                         Utilities->CallLogPop(2492);
                         return(false);
@@ -16416,7 +16507,7 @@ bool TOneRoute::GetNextPreferredRouteElement(int Caller, int HLoc, int VLoc, TOn
             {
                 if(!Track->SuppressRouteFailMessage)
                 {
-                    TrainController->StopTTClockMessage(32, Track->RouteFailMessage);
+                    TrainController->StopTTClockUnicodeMessage(32, Track->RouteFailMessage);
                 }
                 Utilities->CallLogPop(232);
                 return(false);
@@ -16439,7 +16530,7 @@ bool TOneRoute::GetNextPreferredRouteElement(int Caller, int HLoc, int VLoc, TOn
                     if(NewFailedPointsTVPos > -1)
                     {
                         TTrackElement TE = Track->TrackElementAt(1484, NewFailedPointsTVPos);
-                        TrainController->StopTTClockMessage(103, "Points at " + TE.ElementID +
+                        TrainController->StopTTClockUnicodeMessage(103, "Points at " + TE.ElementID +
                             " failed during route setting.");
                         Utilities->CallLogPop(2494);
                         return(false);
@@ -16461,7 +16552,7 @@ bool TOneRoute::GetNextPreferredRouteElement(int Caller, int HLoc, int VLoc, TOn
                     if(NewFailedPointsTVPos > -1)
                     {
                         TTrackElement TE = Track->TrackElementAt(1486, NewFailedPointsTVPos);
-                        TrainController->StopTTClockMessage(105, "Points at " + TE.ElementID +
+                        TrainController->StopTTClockUnicodeMessage(105, "Points at " + TE.ElementID +
                             " failed during route setting.");
                         Utilities->CallLogPop(2496);
                         return(false);
@@ -16485,7 +16576,7 @@ bool TOneRoute::GetNextPreferredRouteElement(int Caller, int HLoc, int VLoc, TOn
                     if(NewFailedPointsTVPos > -1)
                     {
                         TTrackElement TE = Track->TrackElementAt(1488, NewFailedPointsTVPos);
-                        TrainController->StopTTClockMessage(107, "Points at " + TE.ElementID +
+                        TrainController->StopTTClockUnicodeMessage(107, "Points at " + TE.ElementID +
                             " failed during route setting.");
                         Utilities->CallLogPop(2498);
                         return(false);
@@ -16504,7 +16595,7 @@ bool TOneRoute::GetNextPreferredRouteElement(int Caller, int HLoc, int VLoc, TOn
                     if(NewFailedPointsTVPos > -1)
                     {
                         TTrackElement TE = Track->TrackElementAt(1490, NewFailedPointsTVPos);
-                        TrainController->StopTTClockMessage(109, "Points at " + TE.ElementID +
+                        TrainController->StopTTClockUnicodeMessage(109, "Points at " + TE.ElementID +
                             " failed during route setting.");
                         Utilities->CallLogPop(2500);
                         return(false);
@@ -16528,7 +16619,7 @@ bool TOneRoute::GetNextPreferredRouteElement(int Caller, int HLoc, int VLoc, TOn
                     if(NewFailedPointsTVPos > -1)
                     {
                         TTrackElement TE = Track->TrackElementAt(1492, NewFailedPointsTVPos);
-                        TrainController->StopTTClockMessage(111, "Points at " + TE.ElementID +
+                        TrainController->StopTTClockUnicodeMessage(111, "Points at " + TE.ElementID +
                             " failed during route setting.");
                         Utilities->CallLogPop(2502);
                         return(false);
@@ -16542,7 +16633,7 @@ bool TOneRoute::GetNextPreferredRouteElement(int Caller, int HLoc, int VLoc, TOn
     }
     if(!Track->SuppressRouteFailMessage)
     {
-        TrainController->StopTTClockMessage(33, Track->RouteFailMessage);
+        TrainController->StopTTClockUnicodeMessage(33, Track->RouteFailMessage);
     }
     Utilities->CallLogPop(235);
     return(false);
@@ -16921,7 +17012,7 @@ bool TOneRoute::SearchForPreferredRoute(int Caller, TPrefDirElement PrefDirEleme
 //            if((SearchElement.Config[SearchElement.XLinkPos] != Signal) && (SearchElement.Config[SearchElement.XLinkPos] != End)) dropped at v2.16.1 - may find element round a loop and appear invalid when in fact valid
             if((SearchElement.TrackType != SignalPost) && (SearchElement.TrackType != Buffers) && (SearchElement.TrackType != Continuation)) //added at v2.16.1
             {
-                TrainController->StopTTClockMessage(94, "Must select a valid signal, buffers or continuation"); //added at v2.7.0
+                TrainController->StopTTClockUnicodeMessage(94, LocalizedTrackStatus(L"error.route.select_valid_end", L"Must select a valid signal, buffers or continuation")); //added at v2.7.0
                 Track->SuppressRouteFailMessage = true;
                 for(int x = 0; x < VectorCount; x++)
                 {
@@ -16951,7 +17042,7 @@ bool TOneRoute::SearchForPreferredRoute(int Caller, TPrefDirElement PrefDirEleme
             {
                 if(!Track->SuppressRouteFailMessage)
                 {
-                    TrainController->StopTTClockMessage(76, "Can't create an automatic signal route through a level crossing");
+                    TrainController->StopTTClockUnicodeMessage(76, LocalizedTrackStatus(L"error.route.auto_through_level_crossing", L"Can't create an automatic signal route through a level crossing"));
                     Track->SuppressRouteFailMessage = true;
                 }
                 for(int x = 0; x < VectorCount; x++)
@@ -17102,7 +17193,7 @@ bool TOneRoute::SearchForPreferredRoute(int Caller, TPrefDirElement PrefDirEleme
                     {
                         if(!Track->SuppressRouteFailMessage)
                         {
-                            TrainController->StopTTClockMessage(77, "Can't create an automatic signal route through a level crossing");
+                            TrainController->StopTTClockUnicodeMessage(77, LocalizedTrackStatus(L"error.route.auto_through_level_crossing", L"Can't create an automatic signal route through a level crossing"));
                             Track->SuppressRouteFailMessage = true;
                         }
                         for(int x = 0; x < VectorCount; x++)
@@ -17193,7 +17284,7 @@ bool TOneRoute::SearchForPreferredRoute(int Caller, TPrefDirElement PrefDirEleme
                 {
                     if(!Track->SuppressRouteFailMessage)
                     {
-                        TrainController->StopTTClockMessage(78, "Can't create an automatic signal route through a level crossing");
+                        TrainController->StopTTClockUnicodeMessage(78, LocalizedTrackStatus(L"error.route.auto_through_level_crossing", L"Can't create an automatic signal route through a level crossing"));
                         Track->SuppressRouteFailMessage = true;
                     }
                     for(int x = 0; x < VectorCount; x++)
@@ -17482,7 +17573,7 @@ bool TOneRoute::GetNonPreferredRouteStartElement(int Caller, int HLoc, int VLoc,
     {
         if(!Callon)
         {
-            TrainController->StopTTClockMessage(34, "Can't select points, bridge or crossover when route building");
+            TrainController->StopTTClockUnicodeMessage(34, LocalizedTrackStatus(L"error.route.select_complex_element", L"Can't select points, bridge or crossover when route building"));
         }
 // makes later adjacent route checks too complicated
         Utilities->CallLogPop(259);
@@ -17490,7 +17581,7 @@ bool TOneRoute::GetNonPreferredRouteStartElement(int Caller, int HLoc, int VLoc,
     }
     if(Track->IsLCAtHV(21, HLoc, VLoc))
     {
-        TrainController->StopTTClockMessage(74, "Can't start a route on a level crossing");
+        TrainController->StopTTClockUnicodeMessage(74, LocalizedTrackStatus(L"error.route.start_level_crossing", L"Can't start a route on a level crossing"));
         Utilities->CallLogPop(1910);
         return(false);
     }
@@ -17499,7 +17590,7 @@ bool TOneRoute::GetNonPreferredRouteStartElement(int Caller, int HLoc, int VLoc,
     {
         if(!Callon)
         {
-            TrainController->StopTTClockMessage(35, "Can't start a route on a train");
+            TrainController->StopTTClockUnicodeMessage(35, LocalizedTrackStatus(L"error.route.start_on_train", L"Can't start a route on a train"));
         }
         Utilities->CallLogPop(260);
         return(false);
@@ -17512,7 +17603,7 @@ bool TOneRoute::GetNonPreferredRouteStartElement(int Caller, int HLoc, int VLoc,
     {
         if(!Callon)
         {
-            TrainController->StopTTClockMessage(36, "Can't start a route on a locked route");
+            TrainController->StopTTClockUnicodeMessage(36, LocalizedTrackStatus(L"error.route.start_locked", L"Can't start a route on a locked route"));
         }
         Utilities->CallLogPop(261);
         return(false);
@@ -17521,7 +17612,7 @@ bool TOneRoute::GetNonPreferredRouteStartElement(int Caller, int HLoc, int VLoc,
     {
         if(!Callon)
         {
-            TrainController->StopTTClockMessage(37, "Can't start a route on a locked route");
+            TrainController->StopTTClockUnicodeMessage(37, LocalizedTrackStatus(L"error.route.start_locked", L"Can't start a route on a locked route"));
         }
         Utilities->CallLogPop(262);
         return(false);
@@ -17574,7 +17665,7 @@ bool TOneRoute::GetNonPreferredRouteStartElement(int Caller, int HLoc, int VLoc,
         {
             if(!Callon)
             {
-                TrainController->StopTTClockMessage(38, "Can't start a route within or at the start of an existing route");
+                TrainController->StopTTClockUnicodeMessage(38, LocalizedTrackStatus(L"error.route.start_inside_existing", L"Can't start a route within or at the start of an existing route"));
             }
             Utilities->CallLogPop(263);
             return(false);
@@ -17584,7 +17675,7 @@ bool TOneRoute::GetNonPreferredRouteStartElement(int Caller, int HLoc, int VLoc,
         {
             if(!Callon)
             {
-                TrainController->StopTTClockMessage(39, "No forward connection from this position");
+                TrainController->StopTTClockUnicodeMessage(39, LocalizedTrackStatus(L"error.route.no_forward_connection", L"No forward connection from this position"));
             }
             Utilities->CallLogPop(264);
             return(false);
@@ -17595,7 +17686,7 @@ bool TOneRoute::GetNonPreferredRouteStartElement(int Caller, int HLoc, int VLoc,
         {
 //            if(!Callon)       //dropped at v2.20.2 as wouldn't allow a route to be built from here anyway
 //            {
-//                TrainController->StopTTClockMessage(40, "Can't start a route at an element that links forward into an existing route");
+//                TrainController->StopTTClockUnicodeMessage(40, "Can't start a route at an element that links forward into an existing route");
 //            }
 //            Utilities->CallLogPop(265);
 //            return(false);
@@ -17619,7 +17710,7 @@ bool TOneRoute::GetNonPreferredRouteStartElement(int Caller, int HLoc, int VLoc,
             {
                 if(!Callon)
                 {
-                    TrainController->StopTTClockMessage(41, "Can't make selection adjacent to start of another route");
+                    TrainController->StopTTClockUnicodeMessage(41, LocalizedTrackStatus(L"error.route.selection_adjacent_start", L"Can't make selection adjacent to start of another route"));
                 }
                 Utilities->CallLogPop(267);
                 return(false);
@@ -17628,7 +17719,7 @@ bool TOneRoute::GetNonPreferredRouteStartElement(int Caller, int HLoc, int VLoc,
             {
                 if(!Callon)
                 {
-                    TrainController->StopTTClockMessage(42, "Can't make selection adjacent to start of another route");
+                    TrainController->StopTTClockUnicodeMessage(42, LocalizedTrackStatus(L"error.route.selection_adjacent_start", L"Can't make selection adjacent to start of another route"));
                 }
                 Utilities->CallLogPop(268);
                 return(false);
@@ -17642,7 +17733,7 @@ bool TOneRoute::GetNonPreferredRouteStartElement(int Caller, int HLoc, int VLoc,
             {
                 if(!Callon)
                 {
-                    TrainController->StopTTClockMessage(43, "Can't start a route adjacent to the end of an existing route");
+                    TrainController->StopTTClockUnicodeMessage(43, LocalizedTrackStatus(L"error.route.start_adjacent_end", L"Can't start a route adjacent to the end of an existing route"));
                 }
                 Utilities->CallLogPop(269);
                 return(false);
@@ -17725,7 +17816,7 @@ bool TOneRoute::GetNextNonPreferredRouteElement(int Caller, int HLoc, int VLoc, 
     }
     if(Track->IsLCAtHV(22, HLoc, VLoc))
     {
-        TrainController->StopTTClockMessage(75, "Can't end a route on a level crossing");
+        TrainController->StopTTClockUnicodeMessage(75, LocalizedTrackStatus(L"error.route.end_level_crossing", L"Can't end a route on a level crossing"));
         Utilities->CallLogPop(1911);
         return(false);
     }
@@ -17733,7 +17824,7 @@ bool TOneRoute::GetNextNonPreferredRouteElement(int Caller, int HLoc, int VLoc, 
     {
         if(!Callon)
         {
-            TrainController->StopTTClockMessage(44, "Can't select points, bridge or crossover when route building");
+            TrainController->StopTTClockUnicodeMessage(44, LocalizedTrackStatus(L"error.route.select_complex_element", L"Can't select points, bridge or crossover when route building"));
         }
 // makes later adjacent route checks too complicated
         Utilities->CallLogPop(273);
@@ -17743,7 +17834,7 @@ bool TOneRoute::GetNextNonPreferredRouteElement(int Caller, int HLoc, int VLoc, 
     {
         if(!Callon)
         {
-            TrainController->StopTTClockMessage(71, "Can't select points, bridge or crossover when route building");
+            TrainController->StopTTClockUnicodeMessage(71, LocalizedTrackStatus(L"error.route.select_complex_element", L"Can't select points, bridge or crossover when route building"));
         }
 // makes later adjacent route checks too complicated
         Utilities->CallLogPop(1861);
@@ -17754,7 +17845,7 @@ bool TOneRoute::GetNextNonPreferredRouteElement(int Caller, int HLoc, int VLoc, 
     {
         if(!Callon)
         {
-            TrainController->StopTTClockMessage(45, "Can't end a route on a train");
+            TrainController->StopTTClockUnicodeMessage(45, LocalizedTrackStatus(L"error.route.end_on_train", L"Can't end a route on a train"));
         }
         Utilities->CallLogPop(274);
         return(false);
@@ -17813,7 +17904,7 @@ bool TOneRoute::GetNextNonPreferredRouteElement(int Caller, int HLoc, int VLoc, 
       check & TotalSearchCounts check
       if((abs(EndElement1.HLoc - StartElement1.HLoc) > 120) || (abs(EndElement1.VLoc - StartElement1.VLoc) > 120))
        {
-       if(!Callon) TrainController->StopTTClockMessage(66, "Unable to reach the selected element - too far ahead");
+       if(!Callon) TrainController->StopTTClockUnicodeMessage(66, LocalizedTrackStatus(L"error.route.selected_element_too_far", L"Unable to reach the selected element - too far ahead"));
        Utilities->CallLogPop(1694);
        return false;
        }
@@ -17831,7 +17922,7 @@ bool TOneRoute::GetNextNonPreferredRouteElement(int Caller, int HLoc, int VLoc, 
         {
             if(!Callon)
             {
-                TrainController->StopTTClockMessage(46, "Can't end a route within or at the end of an existing route");
+                TrainController->StopTTClockUnicodeMessage(46, LocalizedTrackStatus(L"error.route.end_inside_existing", L"Can't end a route within or at the end of an existing route"));
             }
             Utilities->CallLogPop(275);
             return(false);
@@ -17844,7 +17935,7 @@ bool TOneRoute::GetNextNonPreferredRouteElement(int Caller, int HLoc, int VLoc, 
         {
             if(!Callon)
             {
-                TrainController->StopTTClockMessage(47, "Can't start a route within or at the end of an existing route");
+                TrainController->StopTTClockUnicodeMessage(47, LocalizedTrackStatus(L"error.route.start_at_existing_end", L"Can't start a route within or at the end of an existing route"));
             }
             Utilities->CallLogPop(276);
             return(false);
@@ -17867,7 +17958,7 @@ bool TOneRoute::GetNextNonPreferredRouteElement(int Caller, int HLoc, int VLoc, 
         {
             if(!Callon)
             {
-                TrainController->StopTTClockMessage(48, "Can't end a route adjacent to the start of an existing route");
+                TrainController->StopTTClockUnicodeMessage(48, LocalizedTrackStatus(L"error.route.end_adjacent_start", L"Can't end a route adjacent to the start of an existing route"));
             }
             Utilities->CallLogPop(277);
             return(false);
@@ -17881,7 +17972,7 @@ bool TOneRoute::GetNextNonPreferredRouteElement(int Caller, int HLoc, int VLoc, 
         {
             if(!Callon)
             {
-                TrainController->StopTTClockMessage(49, "Can't end a route adjacent to the start of an existing route");
+                TrainController->StopTTClockUnicodeMessage(49, LocalizedTrackStatus(L"error.route.end_adjacent_start", L"Can't end a route adjacent to the start of an existing route"));
             }
             Utilities->CallLogPop(278);
             return(false);
@@ -17893,7 +17984,7 @@ bool TOneRoute::GetNextNonPreferredRouteElement(int Caller, int HLoc, int VLoc, 
         {
             if(!Callon)
             {
-                TrainController->StopTTClockMessage(50, "Can't end a route adjacent to the end of an existing route");
+                TrainController->StopTTClockUnicodeMessage(50, LocalizedTrackStatus(L"error.route.end_adjacent_end", L"Can't end a route adjacent to the end of an existing route"));
             }
             Utilities->CallLogPop(279);
             return(false);
@@ -17905,7 +17996,7 @@ bool TOneRoute::GetNextNonPreferredRouteElement(int Caller, int HLoc, int VLoc, 
     {
         if(!Callon)
         {
-            TrainController->StopTTClockMessage(51, "Can't select same route as started in");
+            TrainController->StopTTClockUnicodeMessage(51, LocalizedTrackStatus(L"error.route.same_as_start", L"Can't select same route as started in"));
         }
         Utilities->CallLogPop(280);
         return(false);
@@ -17917,7 +18008,7 @@ bool TOneRoute::GetNextNonPreferredRouteElement(int Caller, int HLoc, int VLoc, 
         {
             if(!Callon)
             {
-                TrainController->StopTTClockMessage(70, "Can't create a route that loops back on itself");
+                TrainController->StopTTClockUnicodeMessage(70, LocalizedTrackStatus(L"error.route.loop", L"Can't create a route that loops back on itself"));
             }
             Utilities->CallLogPop(1845);
             return(false);
@@ -17938,7 +18029,7 @@ bool TOneRoute::GetNextNonPreferredRouteElement(int Caller, int HLoc, int VLoc, 
                 if(NewFailedPointsTVPos > -1)
                 {
                     TTrackElement TE = Track->TrackElementAt(1494, NewFailedPointsTVPos);
-                    TrainController->StopTTClockMessage(113, "Points at " + TE.ElementID +
+                    TrainController->StopTTClockUnicodeMessage(113, "Points at " + TE.ElementID +
                         " failed during route setting.");
                     Utilities->CallLogPop(2504);
                     return(false);
@@ -17952,7 +18043,7 @@ bool TOneRoute::GetNextNonPreferredRouteElement(int Caller, int HLoc, int VLoc, 
         {
             if(!Callon && !Track->SuppressRouteFailMessage)
             {
-                TrainController->StopTTClockMessage(52, Track->RouteFailMessage);
+                TrainController->StopTTClockUnicodeMessage(52, Track->RouteFailMessage);
             }
             Utilities->CallLogPop(282);
             return(false);
@@ -17972,7 +18063,7 @@ bool TOneRoute::GetNextNonPreferredRouteElement(int Caller, int HLoc, int VLoc, 
                     if(NewFailedPointsTVPos > -1)
                     {
                         TTrackElement TE = Track->TrackElementAt(1496, NewFailedPointsTVPos);
-                        TrainController->StopTTClockMessage(115, "Points at " + TE.ElementID +
+                        TrainController->StopTTClockUnicodeMessage(115, "Points at " + TE.ElementID +
                             " failed during route setting.");
                         Utilities->CallLogPop(2506);
                         return(false);
@@ -17986,7 +18077,7 @@ bool TOneRoute::GetNextNonPreferredRouteElement(int Caller, int HLoc, int VLoc, 
             {
                 if(!Callon && !Track->SuppressRouteFailMessage)
                 {
-                    TrainController->StopTTClockMessage(53, Track->RouteFailMessage);
+                    TrainController->StopTTClockUnicodeMessage(53, Track->RouteFailMessage);
                 }
                 Utilities->CallLogPop(284);
                 return(false);
@@ -18002,7 +18093,7 @@ bool TOneRoute::GetNextNonPreferredRouteElement(int Caller, int HLoc, int VLoc, 
                     if(NewFailedPointsTVPos > -1)
                     {
                         TTrackElement TE = Track->TrackElementAt(1498, NewFailedPointsTVPos);
-                        TrainController->StopTTClockMessage(117, "Points at " + TE.ElementID +
+                        TrainController->StopTTClockUnicodeMessage(117, "Points at " + TE.ElementID +
                             " failed during route setting.");
                         Utilities->CallLogPop(2508);
                         return(false);
@@ -18016,7 +18107,7 @@ bool TOneRoute::GetNextNonPreferredRouteElement(int Caller, int HLoc, int VLoc, 
             {
                 if(!Callon && !Track->SuppressRouteFailMessage)
                 {
-                    TrainController->StopTTClockMessage(54, Track->RouteFailMessage);
+                    TrainController->StopTTClockUnicodeMessage(54, Track->RouteFailMessage);
                 }
                 Utilities->CallLogPop(286);
                 return(false);
@@ -18036,7 +18127,7 @@ bool TOneRoute::GetNextNonPreferredRouteElement(int Caller, int HLoc, int VLoc, 
                     if(NewFailedPointsTVPos > -1)
                     {
                         TTrackElement TE = Track->TrackElementAt(1500, NewFailedPointsTVPos);
-                        TrainController->StopTTClockMessage(119, "Points at " + TE.ElementID +
+                        TrainController->StopTTClockUnicodeMessage(119, "Points at " + TE.ElementID +
                             " failed during route setting.");
                         Utilities->CallLogPop(2510);
                         return(false);
@@ -18058,7 +18149,7 @@ bool TOneRoute::GetNextNonPreferredRouteElement(int Caller, int HLoc, int VLoc, 
                     if(NewFailedPointsTVPos > -1)
                     {
                         TTrackElement TE = Track->TrackElementAt(1502, NewFailedPointsTVPos);
-                        TrainController->StopTTClockMessage(121, "Points at " + TE.ElementID +
+                        TrainController->StopTTClockUnicodeMessage(121, "Points at " + TE.ElementID +
                             " failed during route setting.");
                         Utilities->CallLogPop(2512);
                         return(false);
@@ -18072,7 +18163,7 @@ bool TOneRoute::GetNextNonPreferredRouteElement(int Caller, int HLoc, int VLoc, 
     }
     if(!Callon && !Track->SuppressRouteFailMessage)
     {
-        TrainController->StopTTClockMessage(55, Track->RouteFailMessage);
+        TrainController->StopTTClockUnicodeMessage(55, Track->RouteFailMessage);
     }
     Utilities->CallLogPop(289);
     return(false);
@@ -19398,7 +19489,7 @@ void TOneRoute::TruncateRoute(int Caller, int HLoc, int VLoc, bool PrefDirRoute,
             }
             if(Track->IsLCBarrierFlashingAtHV(3, PrefDirVector.at(b).HLoc, PrefDirVector.at(b).VLoc))
             {
-                TrainController->StopTTClockMessage(79, "Can't cancel a route containing a level crossing that is changing state");
+                TrainController->StopTTClockUnicodeMessage(79, LocalizedTrackStatus(L"error.route.cancel_changing_crossing", L"Can't cancel a route containing a level crossing that is changing state"));
                 ReturnFlag = InRouteFalse;
                 AllRoutes->RouteTruncateFlag = false;
                 Utilities->CallLogPop(1941);
@@ -19447,7 +19538,7 @@ void TOneRoute::TruncateRoute(int Caller, int HLoc, int VLoc, bool PrefDirRoute,
             }
             if(Track->IsLCBarrierFlashingAtHV(6, PrefDirVector.at(b).HLoc, PrefDirVector.at(b).VLoc))
             {
-                TrainController->StopTTClockMessage(178, "Can't cancel a route containing a level crossing that is changing state");
+                TrainController->StopTTClockUnicodeMessage(178, LocalizedTrackStatus(L"error.route.cancel_changing_crossing", L"Can't cancel a route containing a level crossing that is changing state"));
                 ReturnFlag = InRouteFalse;
                 AllRoutes->RouteTruncateFlag = false;
                 Utilities->CallLogPop(2713);
@@ -19493,7 +19584,7 @@ void TOneRoute::TruncateRoute(int Caller, int HLoc, int VLoc, bool PrefDirRoute,
             }
             if(Track->IsLCBarrierFlashingAtHV(4, PrefDirVector.at(b).HLoc, PrefDirVector.at(b).VLoc))
             {
-                TrainController->StopTTClockMessage(143, "Can't cancel a route containing a level crossing that is changing state");
+                TrainController->StopTTClockUnicodeMessage(143, LocalizedTrackStatus(L"error.route.cancel_changing_crossing", L"Can't cancel a route containing a level crossing that is changing state"));
                 ReturnFlag = InRouteFalse;
                 AllRoutes->RouteTruncateFlag = false;
                 Utilities->CallLogPop(2571);
@@ -19530,7 +19621,7 @@ void TOneRoute::TruncateRoute(int Caller, int HLoc, int VLoc, bool PrefDirRoute,
             }
             if(Track->IsLCBarrierFlashingAtHV(5, PrefDirVector.at(b).HLoc, PrefDirVector.at(b).VLoc))
             {
-                TrainController->StopTTClockMessage(144, "Can't cancel a route containing a level crossing that is changing state");
+                TrainController->StopTTClockUnicodeMessage(144, LocalizedTrackStatus(L"error.route.cancel_changing_crossing", L"Can't cancel a route containing a level crossing that is changing state"));
                 ReturnFlag = InRouteFalse;
                 AllRoutes->RouteTruncateFlag = false;
                 Utilities->CallLogPop(2572);
@@ -19540,7 +19631,7 @@ void TOneRoute::TruncateRoute(int Caller, int HLoc, int VLoc, bool PrefDirRoute,
     }
     if(PrefDirVector.at(TruncatePDElementPos).TrackType == Bridge)
     {
-        TrainController->StopTTClockMessage(57, "Can't select a bridge as a route truncation point");
+        TrainController->StopTTClockUnicodeMessage(57, LocalizedTrackStatus(L"error.route.truncate_bridge", L"Can't select a bridge as a route truncation point"));
         ReturnFlag = InRouteFalse;
         AllRoutes->RouteTruncateFlag = false;
         Utilities->CallLogPop(338);
@@ -19548,7 +19639,7 @@ void TOneRoute::TruncateRoute(int Caller, int HLoc, int VLoc, bool PrefDirRoute,
     }
     if(((TruncatePDElementPos == 1) && (TruncateType == BackTruncate)) || ((TruncatePDElementPos == (PrefDirSize() - 2)) && (TruncateType == FrontTruncate)))
     {
-        TrainController->StopTTClockMessage(58, "Can't truncate to a single route element");
+        TrainController->StopTTClockUnicodeMessage(58, LocalizedTrackStatus(L"error.route.truncate_single_element", L"Can't truncate to a single route element"));
         ReturnFlag = InRouteFalse;
         AllRoutes->RouteTruncateFlag = false;
         Utilities->CallLogPop(339);
@@ -19562,10 +19653,9 @@ void TOneRoute::TruncateRoute(int Caller, int HLoc, int VLoc, bool PrefDirRoute,
         {
             if(TempElement.Config[TempElement.XLinkPos] != Signal)
             {
-                TrainController->StopTTClockMessage(145, "Invalid green or blue route truncation position:\n\nto truncate from the start of the route select a position immediately before a facing signal "
-                                                          "that lies within the route;\n\nto truncate to the end of the route select a position immediately after a facing signal "
-                                                          "that lies within the route;\n\nto truncate to the next signal that isn't the end of the route select a signal to truncate from;\n\n"
-                                                          "or to remove the whole route select the first track element in the route");
+                TrainController->StopTTClockUnicodeMessage(145, LocalizedTrackStatus(
+                    L"error.route.truncate_invalid_coloured_route",
+                    L"Invalid green or blue route truncation position. Select a position beside a facing signal within the route, or select the first route element to remove the whole route."));
                 ReturnFlag = InRouteFalse;
                 AllRoutes->RouteTruncateFlag = false;
                 Utilities->CallLogPop(340);
@@ -19576,7 +19666,7 @@ void TOneRoute::TruncateRoute(int Caller, int HLoc, int VLoc, bool PrefDirRoute,
         {
             if((TempElement.TrackType == Points) || (TempElement.TrackType == Crossover) || (TempElement.TrackType == Bridge))
             {
-                TrainController->StopTTClockMessage(60, "Can't leave points, bridge or crossover as the last route element");
+                TrainController->StopTTClockUnicodeMessage(60, LocalizedTrackStatus(L"error.route.truncate_complex_last", L"Can't leave points, bridge or crossover as the last route element"));
                 ReturnFlag = InRouteFalse;
                 AllRoutes->RouteTruncateFlag = false;
                 Utilities->CallLogPop(341);
@@ -19592,10 +19682,9 @@ void TOneRoute::TruncateRoute(int Caller, int HLoc, int VLoc, bool PrefDirRoute,
         {
             if(TempElement.Config[TempElement.XLinkPos] != Signal)
             {
-                TrainController->StopTTClockMessage(146, "Invalid green or blue route truncation position:\n\nto truncate from the start of the route select a position immediately before a facing signal "
-                                                          "that lies within the route;\n\nto truncate to the end of the route select a position immediately after a facing signal "
-                                                          "that lies within the route;\n\nto truncate to the next signal that isn't the end of the route select a signal to truncate from;\n\n"
-                                                          "or to remove the whole route select the first track element in the route");
+                TrainController->StopTTClockUnicodeMessage(146, LocalizedTrackStatus(
+                    L"error.route.truncate_invalid_coloured_route",
+                    L"Invalid green or blue route truncation position. Select a position beside a facing signal within the route, or select the first route element to remove the whole route."));
                 ReturnFlag = InRouteFalse;
                 AllRoutes->RouteTruncateFlag = false;
                 Utilities->CallLogPop(2573);
@@ -19610,7 +19699,7 @@ void TOneRoute::TruncateRoute(int Caller, int HLoc, int VLoc, bool PrefDirRoute,
                 TPrefDirElement TempElement = PrefDirVector.at(TruncatePDElementPos - 1); //element behind truncation point
                 if((TempElement.TrackType == Points) || (TempElement.TrackType == Crossover) || (TempElement.TrackType == Bridge))
                 {
-                    TrainController->StopTTClockMessage(147, "Can't leave points, bridge or crossover as the last route element");
+                    TrainController->StopTTClockUnicodeMessage(147, LocalizedTrackStatus(L"error.route.truncate_complex_last", L"Can't leave points, bridge or crossover as the last route element"));
                     ReturnFlag = InRouteFalse;
                     AllRoutes->RouteTruncateFlag = false;
                     Utilities->CallLogPop(2574);
@@ -19628,10 +19717,9 @@ void TOneRoute::TruncateRoute(int Caller, int HLoc, int VLoc, bool PrefDirRoute,
         {
             if((TempElement.Config[TempElement.XLinkPos] != Signal) && (TempElement.Config[TempElement.ELinkPos] != End))
             {
-                TrainController->StopTTClockMessage(148, "Invalid green or blue route truncation position:\n\nto truncate from the start of the route select a position immediately before a facing signal "
-                                                          "that lies within the route;\n\nto truncate to the end of the route select a position immediately after a facing signal "
-                                                          "that lies within the route;\n\nto truncate to the next signal that isn't the end of the route select a signal to truncate from;\n\n"
-                                                          "or to remove the whole route select the first track element in the route");
+                TrainController->StopTTClockUnicodeMessage(148, LocalizedTrackStatus(
+                    L"error.route.truncate_invalid_coloured_route",
+                    L"Invalid green or blue route truncation position. Select a position beside a facing signal within the route, or select the first route element to remove the whole route."));
                 ReturnFlag = InRouteFalse;
                 AllRoutes->RouteTruncateFlag = false;
                 Utilities->CallLogPop(2575);
@@ -19642,7 +19730,7 @@ void TOneRoute::TruncateRoute(int Caller, int HLoc, int VLoc, bool PrefDirRoute,
         {
             if(TempElement.TrackType == Bridge)
             {
-                TrainController->StopTTClockMessage(149, "Can't select a bridge as a route truncation point"); //should have been caught above but include for completeness
+                TrainController->StopTTClockUnicodeMessage(149, LocalizedTrackStatus(L"error.route.truncate_bridge", L"Can't select a bridge as a route truncation point")); //should have been caught above but include for completeness
                 ReturnFlag = InRouteFalse;
                 AllRoutes->RouteTruncateFlag = false;
                 Utilities->CallLogPop(2576);
@@ -19663,7 +19751,7 @@ void TOneRoute::TruncateRoute(int Caller, int HLoc, int VLoc, bool PrefDirRoute,
         {
             if(LRVIT->RouteNumber == ThisRouteNumber)
             {
-                TrainController->StopTTClockMessage(61, "Can't truncate a route that contains a locked section");
+                TrainController->StopTTClockUnicodeMessage(61, LocalizedTrackStatus(L"error.route.truncate_locked", L"Can't truncate a route that contains a locked section"));
                 ReturnFlag = InRouteFalse;
                 AllRoutes->RouteTruncateFlag = false;
                 Utilities->CallLogPop(749);
@@ -19687,8 +19775,9 @@ void TOneRoute::TruncateRoute(int Caller, int HLoc, int VLoc, bool PrefDirRoute,
     {
         if(TruncateType == NextSignalTruncate) //added at v2.21.0 - don't allow trucation as would likely need to lock route further forwards than next signal
         {
-            TrainController->StopTTClockMessage(179, "Unable to truncate to next signal when route locking is required.  To apply locking truncate from the element "
-                                                     "immediately after the signal, this will lock the remainder of the route ");
+            TrainController->StopTTClockUnicodeMessage(179, LocalizedTrackStatus(
+                L"error.route.truncate_next_signal_locking",
+                L"Unable to truncate to the next signal when route locking is required. Truncate from the element immediately after the signal to lock the remainder of the route."));
             ReturnFlag = InRouteFalse;
             AllRoutes->RouteTruncateFlag = false;
             Utilities->CallLogPop(2714);
@@ -19698,8 +19787,16 @@ void TOneRoute::TruncateRoute(int Caller, int HLoc, int VLoc, bool PrefDirRoute,
         {
             TrainController->StopTTClockFlag = true;
             TrainController->RestartTime = TrainController->TTClockTime;
-            int button = Application->MessageBox(L"Moving train approaching or occupying route, YES to lock route (2 minutes to release), NO to cancel",
-                                                 L"Warning!", MB_YESNO | MB_ICONWARNING);
+            const UnicodeString Prompt = Interface != NULL
+                ? Interface->LocalizedText(
+                    L"message.route.lock_or_cancel",
+                    L"A moving train is approaching or occupying the route. Select Yes to lock the route (two-minute release), or No to cancel.")
+                : UnicodeString(L"A moving train is approaching or occupying the route. Select Yes to lock the route (two-minute release), or No to cancel.");
+            const UnicodeString Title = Interface != NULL
+                ? Interface->LocalizedText(L"app.title", L"Railway")
+                : UnicodeString(L"Railway");
+            int button = ::MessageBoxW(NULL, Prompt.c_str(), Title.c_str(),
+                                       MB_YESNO | MB_ICONWARNING);
             TrainController->BaseTime = TDateTime::CurrentDateTime();
             TrainController->StopTTClockFlag = false;
             if(button == IDNO)
@@ -20271,7 +20368,7 @@ messages, and allocate a repair time similar to points)
                     TE.Attribute = 0; //stop aspect
                     Display->WarningLog(22, Utilities->Format96HHMMSS(TrainController->TTClockTime) + ": Signal failed at " + TE.ElementID);
                     PerfLogForm->PerformanceLog(45, Utilities->Format96HHMMSS(TrainController->TTClockTime) + " WARNING: Signal failed at " + TE.ElementID);
-                    TrainController->StopTTClockMessage(132, "Signal at " + TE.ElementID +
+                    TrainController->StopTTClockUnicodeMessage(132, "Signal at " + TE.ElementID +
                         " failed when changing aspect.\nTrains can only pass under signaller control.");
                     AllRoutes->RebuildRailwayFlag = true; //force ClearandRebuildRailway at next clock tick
     //set repair time, random value in minutes between 10 and 179

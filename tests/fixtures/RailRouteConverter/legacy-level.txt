@@ -1,0 +1,9 @@
+Synthetic Junction | 11111111-2222-3333-4444-555555555555 | 0 | 0 | S | 0 | 0 | 1 | 1 | 750
+~--_a1_----_b1_--~
++++stations
+a = Synthetic West | B 0 | 0 0 0 0
+b = Synthetic East | B 0 | 0 0 0 0
++++length overrides
++++speed overrides
++++timetable
+T001 COMMUTER 120 LPPPPL 00 0 a#1#08:00:00#0.5#0 b#1#08:10:00#0.5#0
