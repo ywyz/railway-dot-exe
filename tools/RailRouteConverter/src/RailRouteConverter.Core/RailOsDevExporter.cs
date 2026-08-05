@@ -30,6 +30,8 @@ public sealed class RailOsDevExporter
         public KnowledgeState State { get; set; } = KnowledgeState.Known;
     }
 
+    private sealed record ExportText(int HPos, int VPos, string Text);
+
     public RailOsExportResult Export(ConversionDocument document, string outputPath, RailOsExportOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(document);
@@ -42,6 +44,7 @@ public sealed class RailOsDevExporter
         var ansiNameLosses = 0;
         var approximateElements = 0;
         var signalTrackFallbacks = 0;
+        var signalDirectionFallbacks = 0;
         var terminalTrackFallbacks = 0;
 
         foreach (var cell in cells.Values.OrderBy(c => c.Position.Y).ThenBy(c => c.Position.X))
@@ -65,6 +68,9 @@ public sealed class RailOsDevExporter
             else if (semanticFallback == SemanticFallback.TerminalAsTrack)
                 terminalTrackFallbacks++;
             elements.Add((cell, tag, state));
+            if (node?.Kind == TrackNodeKind.Signal && IsSignalTag(tag) &&
+                (node.SignalTravel is null || !SignalTagMatchesTravel(tag, node.SignalTravel)))
+                signalDirectionFallbacks++;
         }
         if (diagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error))
             return new(outputPath, 0, diagnostics);
@@ -75,6 +81,10 @@ public sealed class RailOsDevExporter
             diagnostics.Add(new(DiagnosticSeverity.Warning, "RAILOS_SIGNAL_GEOMETRY_APPROXIMATE",
                 $"{signalTrackFallbacks} Rail Route signals are on curves, points or endpoints that RailOS cannot represent as signal tags; " +
                 "their track connectivity was preserved and signal placement was left for manual Track Build review.", "$"));
+        if (signalDirectionFallbacks > 0)
+            diagnostics.Add(new(DiagnosticSeverity.Warning, "RAILOS_SIGNAL_DIRECTION_APPROXIMATE",
+                $"{signalDirectionFallbacks} signals had no source-evidenced direction compatible with their exported straight track; " +
+                "the deterministic fallback direction requires manual review.", "$"));
         if (terminalTrackFallbacks > 0)
             diagnostics.Add(new(DiagnosticSeverity.Warning, "RAILOS_TERMINAL_GEOMETRY_APPROXIMATE",
                 $"{terminalTrackFallbacks} portals, depots or buffer markers have multiple track links; their connectivity was preserved " +
@@ -106,6 +116,27 @@ public sealed class RailOsDevExporter
             .ToHashSet();
         var platformNameByCell = inactivePlatforms
             .ToDictionary(platform => platform.Cell, platform => platform.Name);
+        // Text remains useful even when RailOS cannot place an operational
+        // inactive platform on a diagonal/complex active tag.  This guarantees
+        // the source platform identity stays visible while the warning keeps
+        // the missing operational platform semantics explicit.
+        var textElements = platformCandidates
+            .OrderBy(platform => platform.Cell.Position.Y).ThenBy(platform => platform.Cell.Position.X)
+            .Select(platform => new ExportText(
+                checked(platform.Cell.Position.X * 16),
+                checked(platform.Cell.Position.Y * 16 - 20),
+                platform.Name))
+            .ToList();
+        if (textElements.Count > 0)
+            diagnostics.Add(new(DiagnosticSeverity.Info, "RAILOS_PLATFORM_LABELS_WRITTEN",
+                $"Wrote {textElements.Count} visible platform labels as RailOS text elements ({inactivePlatforms.Count} also have operational platform elements).",
+                "$"));
+        var signalTagCounts = elements.Where(element => IsSignalTag(element.SpeedTag))
+            .GroupBy(element => element.SpeedTag).OrderBy(group => group.Key)
+            .Select(group => $"{group.Key}:{group.Count()}").ToList();
+        if (signalTagCounts.Count > 0)
+            diagnostics.Add(new(DiagnosticSeverity.Info, "RAILOS_SIGNAL_DIRECTION_SUMMARY",
+                $"Exported directional RailOS signal tags {string.Join(", ", signalTagCounts)}.", "$"));
 
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputPath))!);
         using var stream = new FileStream(outputPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
@@ -156,7 +187,18 @@ public sealed class RailOsDevExporter
             WriteNulString(writer, platform.Name);
             WriteNulString(writer, "******");
         }
-        writer.WriteLine("0"); // text elements
+        writer.WriteLine(textElements.Count);
+        foreach (var textElement in textElements)
+        {
+            writer.WriteLine(textElement.HPos);
+            writer.WriteLine(textElement.VPos);
+            WriteNulString(writer, textElement.Text);
+            WriteNulString(writer, "Microsoft YaHei");
+            writer.WriteLine("10"); // point size
+            writer.WriteLine("0");  // black; RailOS changes it to white on a dark background
+            writer.WriteLine("134"); // GB2312_CHARSET
+            writer.WriteLine("0");  // regular
+        }
         writer.WriteLine("0"); // preferred-direction elements
         writer.Flush();
         writer.Close();
@@ -417,15 +459,9 @@ public sealed class RailOsDevExporter
         semanticFallback = SemanticFallback.None;
         if (node?.Kind == TrackNodeKind.Signal)
         {
-            tag = directions switch
-            {
-                RailOsTrackDirection.Left | RailOsTrackDirection.Right => 68,
-                RailOsTrackDirection.Up | RailOsTrackDirection.Down => 70,
-                RailOsTrackDirection.UpLeft | RailOsTrackDirection.DownRight => 72,
-                RailOsTrackDirection.UpRight | RailOsTrackDirection.DownLeft => 74,
-                _ => 0
-            };
-            state = KnowledgeState.Approximate;
+            tag = SelectSignalTag(directions, node.SignalTravel);
+            if (node.SignalTravel is null || !SignalTagMatchesTravel(tag, node.SignalTravel))
+                state = KnowledgeState.Approximate;
             if (tag != 0)
                 return true;
             if (RailOsTrackCatalog.TrySelectConnectedTag(directions, out tag))
@@ -462,6 +498,28 @@ public sealed class RailOsDevExporter
 
         return RailOsTrackCatalog.TrySelectConnectedTag(directions, out tag);
     }
+
+    private static int SelectSignalTag(RailOsTrackDirection directions, GridVector? travel) => directions switch
+    {
+        RailOsTrackDirection.Left | RailOsTrackDirection.Right => travel?.X < 0 ? 69 : 68,
+        RailOsTrackDirection.Up | RailOsTrackDirection.Down => travel?.Y > 0 ? 71 : 70,
+        RailOsTrackDirection.UpLeft | RailOsTrackDirection.DownRight => travel is { X: > 0, Y: > 0 } ? 75 : 72,
+        RailOsTrackDirection.UpRight | RailOsTrackDirection.DownLeft => travel is { X: < 0, Y: > 0 } ? 74 : 73,
+        _ => 0
+    };
+
+    private static bool SignalTagMatchesTravel(int tag, GridVector travel) => tag switch
+    {
+        68 => travel is { X: > 0, Y: 0 },
+        69 => travel is { X: < 0, Y: 0 },
+        70 => travel is { X: 0, Y: < 0 },
+        71 => travel is { X: 0, Y: > 0 },
+        72 => travel is { X: < 0, Y: < 0 },
+        73 => travel is { X: > 0, Y: < 0 },
+        74 => travel is { X: < 0, Y: > 0 },
+        75 => travel is { X: > 0, Y: > 0 },
+        _ => false
+    };
 
     private static bool TrySelectTerminalTag(RailOsTrackDirection directions, int baseTag, out int tag)
     {

@@ -190,17 +190,18 @@ static int LegacyCommand(string[] args)
     RailOsTimetableExportResult? timetable = null;
     if (command == "convert")
     {
-        dev = new RailOsDevExporter().Export(document, requestedOutput!, new()
+        var gridOptions = new RailOsExportOptions
         {
             Scale = IntValue(args, "--scale", 1),
             OffsetX = IntValue(args, "--offset-x", 0),
             OffsetY = IntValue(args, "--offset-y", 0)
-        });
+        };
+        dev = new RailOsDevExporter().Export(document, requestedOutput!, gridOptions);
         diagnostics.AddRange(dev.Diagnostics);
         if (requestedTimetable is { } timetablePath)
         {
             var profiles = Value(args, "--profiles") ?? throw new ArgumentException("--timetable requires --profiles <train-profiles.json>.");
-            timetable = new RailOsTimetableExporter().Export(document, timetablePath, ReadProfiles(profiles));
+            timetable = new RailOsTimetableExporter().Export(document, timetablePath, ReadProfiles(profiles), gridOptions);
             diagnostics.AddRange(timetable.Diagnostics);
         }
     }

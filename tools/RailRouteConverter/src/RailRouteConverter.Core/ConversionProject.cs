@@ -274,6 +274,7 @@ public static class ConversionProjectApplier
             return node with
             {
                 Position = point,
+                SignalTravel = node.SignalTravel is null ? null : Rotate(node.SignalTravel, project.Grid.RotationDegrees),
                 Name = project.NameOverrides.TryGetValue(node.Id, out var name) ? name : node.Name,
                 Platform = project.PlatformOverrides.TryGetValue(node.Id, out var platform) ? platform : node.Platform
             };
@@ -336,6 +337,15 @@ public static class ConversionProjectApplier
         90 => new(-point.Y, point.X),
         180 => new(-point.X, -point.Y),
         270 => new(point.Y, -point.X),
+        _ => throw new InvalidDataException("Unsupported rotation.")
+    };
+
+    private static GridVector Rotate(GridVector vector, int degrees) => degrees switch
+    {
+        0 => vector,
+        90 => new(-vector.Y, vector.X),
+        180 => new(-vector.X, -vector.Y),
+        270 => new(vector.Y, -vector.X),
         _ => throw new InvalidDataException("Unsupported rotation.")
     };
 

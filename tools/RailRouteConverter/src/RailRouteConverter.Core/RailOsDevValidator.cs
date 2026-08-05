@@ -8,6 +8,7 @@ public sealed record RailOsDevValidation(
     int ActiveElements,
     int InactiveElements,
     int NamedPlatforms,
+    int TextElements,
     IReadOnlyList<string> Errors);
 
 /// <summary>
@@ -24,6 +25,7 @@ public sealed class RailOsDevValidator
         var activeCount = 0;
         var inactiveCount = 0;
         var namedPlatformCount = 0;
+        var textCount = 0;
         try
         {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -64,19 +66,30 @@ public sealed class RailOsDevValidator
                 inactiveElements.Add(new(index, speedTag, x, y, name));
             }
             namedPlatformCount = ValidatePlatformPairs(activeElements, inactiveElements);
-            var texts = ReadIntLine(reader, "text element count", 0, 1_000_000);
-            if (texts != 0) throw new InvalidDataException("draft validator currently permits zero text elements only");
+            textCount = ReadIntLine(reader, "text element count", 0, 1_000_000);
+            for (var index = 0; index < textCount; index++)
+            {
+                ReadIntLine(reader, $"text[{index}].hPos", -16_000_000, 16_000_000);
+                ReadIntLine(reader, $"text[{index}].vPos", -16_000_000, 16_000_000);
+                var text = ReadNulLine(reader, $"text[{index}].text");
+                if (string.IsNullOrWhiteSpace(text)) throw new InvalidDataException($"text[{index}] is empty");
+                ReadNulLine(reader, $"text[{index}].fontName");
+                ReadIntLine(reader, $"text[{index}].fontSize", 1, 1_000);
+                ReadIntLine(reader, $"text[{index}].fontColour", int.MinValue, int.MaxValue);
+                ReadIntLine(reader, $"text[{index}].fontCharset", 0, 255);
+                ReadIntLine(reader, $"text[{index}].fontStyle", 0, 15);
+            }
             var preferred = ReadIntLine(reader, "preferred direction count", 0, 1_000_000);
             if (preferred != 0) throw new InvalidDataException("draft validator currently permits zero preferred directions only");
             while (stream.Position < stream.Length && char.IsWhiteSpace((char)reader.ReadByte())) { }
             if (stream.Position < stream.Length) throw new InvalidDataException("unexpected trailing data");
             ValidateTopology(activeElements, errors);
-            return new(errors.Count == 0, activeCount, inactiveCount, namedPlatformCount, errors);
+            return new(errors.Count == 0, activeCount, inactiveCount, namedPlatformCount, textCount, errors);
         }
         catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException or IOException or FormatException)
         {
             errors.Add(ex.Message);
-            return new(false, activeCount, inactiveCount, namedPlatformCount, errors);
+            return new(false, activeCount, inactiveCount, namedPlatformCount, textCount, errors);
         }
     }
 

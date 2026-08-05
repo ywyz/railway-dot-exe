@@ -40,6 +40,7 @@ public sealed record SourceEvidence(
     KnowledgeState State = KnowledgeState.Known);
 
 public sealed record GridPoint(int X, int Y);
+public sealed record GridVector(int X, int Y);
 
 public sealed record TrackNode
 {
@@ -49,6 +50,12 @@ public sealed record TrackNode
     public string? Name { get; init; }
     public string? Platform { get; init; }
     public TravelDirection Direction { get; init; } = TravelDirection.Unknown;
+    /// <summary>
+    /// Unit vector for the movement governed by a signal.  This is kept in
+    /// source-grid coordinates so rotations can be applied before RailOS tag
+    /// selection without coupling the source model to a RailOS speed tag.
+    /// </summary>
+    public GridVector? SignalTravel { get; init; }
     public required SourceEvidence Evidence { get; init; }
 }
 

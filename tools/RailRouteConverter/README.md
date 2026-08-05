@@ -162,8 +162,14 @@ redistribution rights.
 - New `savedMap.bytes`: secure decoding of ordinary MessagePack and
   MessagePack-CSharp Lz4BlockArray. The registered SavedGame 2.0.x-2.2.x schema
   maps tracks, auto blocks, tunnels, switches, signals, platforms, portals and
-  buffer-stop candidates. Half-grid source coordinates use a documented 2x
-  target grid. Unsupported sensor/accessory objects are counted in diagnostics.
+  buffer-stop candidates. Semaphore `GridDirection` is converted from the
+  source `[row,column]` representation into directional RailOS signal tags.
+  Station `platformNum -> trackRef` data binds platform identities and timetable
+  stops to the physical source track instead of relying on accessory order.
+  Contract-leg schedules provide service code, train type, platform, arrival
+  and departure times even when `savedTimetable.scheduledTrains` is still empty.
+  Half-grid source coordinates use a documented 2x target grid. Unsupported
+  sensor/accessory objects are counted in diagnostics.
 - RailOS `.dev`: horizontal, vertical, tight/loose diagonal, point and crossing
   tags mirrored in one catalog. The exporter expands non-native three-to-five
   direction junctions into adjacent representable cells and the validator
@@ -175,11 +181,18 @@ redistribution rights.
   coordinate and operational location name. The exporter uses Windows code page
   936 (GBK), matching the current RailOS `AnsiString` loader on supported
   Simplified Chinese Windows installations, so Chinese station names survive
-  the `.dev` round trip. This is an explicit compatibility bridge, not a claim
-  that the upstream file format is Unicode.
+  the `.dev` round trip. Every source platform also gets a visible Microsoft
+  YaHei text element; a diagonal platform that RailOS cannot represent
+  operationally therefore keeps its label and an explicit review warning.
+  Directional signal-tag counts are recorded in the conversion report. This is
+  an explicit compatibility bridge, not a claim that the upstream file format
+  is Unicode.
 
-- RailOS `.ttb`: simple point-to-point services from the legacy reader, using
-  explicit editable train-performance profiles. Complex joins, splits,
+- RailOS `.ttb`: point-to-point services from both the legacy timetable section
+  and SavedGame contract-leg schedules, using explicit editable
+  train-performance profiles. Legacy dwell minutes and SavedGame `from/to`
+  ticks are retained as arrival/departure pairs. DEV scale and offsets are also
+  applied to the timetable start coordinates. Complex joins, splits,
   reversals, shunting and depot semantics remain manual-only unless evidenced.
 
 ## Tests

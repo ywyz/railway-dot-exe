@@ -25,10 +25,13 @@ public sealed class RailOsTimetableExporter
     public RailOsTimetableExportResult Export(
         ConversionDocument document,
         string outputPath,
-        IReadOnlyDictionary<string, TrainPerformanceProfile> profiles)
+        IReadOnlyDictionary<string, TrainPerformanceProfile> profiles,
+        RailOsExportOptions? gridOptions = null)
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(profiles);
+        gridOptions ??= new();
+        if (gridOptions.Scale is < 1 or > 100) throw new ArgumentOutOfRangeException(nameof(gridOptions));
         var diagnostics = new List<Diagnostic>();
         var byId = document.Topology.Nodes.ToDictionary(x => x.Id, StringComparer.Ordinal);
         if (document.Topology.Edges.Count == 0)
@@ -55,6 +58,8 @@ public sealed class RailOsTimetableExporter
             var header = string.Join(';', Sanitize(service.Id), $"Imported {Sanitize(service.Id)}", profile.EntrySpeedKph,
                 profile.MaximumSpeedKph, profile.MassTonnes, profile.MaximumBrakeRate, profile.PowerAtRailKw);
             var (entryA, entryB) = FindStartPair(document, service, byId);
+            entryA = Transform(entryA, gridOptions);
+            entryB = Transform(entryB, gridOptions);
             var events = new List<string>
             {
                 $"{Time(firstTime.Value)};Snt;{entryA.X}-{entryA.Y} {entryB.X}-{entryB.Y}"
@@ -74,7 +79,10 @@ public sealed class RailOsTimetableExporter
                     diagnostics.Add(new(DiagnosticSeverity.Warning, "RAILOS_TT_ANSI_NAME_LOSS",
                         $"Service {service.Id} location '{stop.Location}' was reduced to ASCII for the current RailOS loader.",
                         stop.Evidence.SourcePath, service.Id));
-                events.Add($"{Time(time.Value)};{location}");
+                var eventTime = stop.Arrival is not null && stop.Departure is not null && stop.Arrival != stop.Departure
+                    ? $"{Time(stop.Arrival.Value)}/{Time(stop.Departure.Value)}"
+                    : Time(time.Value);
+                events.Add($"{eventTime};{location}");
             }
             events.Add("Frh");
             services.Add(header + "," + string.Join(',', events));
@@ -143,6 +151,14 @@ public sealed class RailOsTimetableExporter
         var fallbackDx = Math.Sign(second.Position.X - first.Position.X);
         var fallbackDy = Math.Sign(second.Position.Y - first.Position.Y);
         return (first.Position, new GridPoint(first.Position.X + fallbackDx, first.Position.Y + fallbackDy));
+    }
+
+    private static GridPoint Transform(GridPoint point, RailOsExportOptions options)
+    {
+        checked
+        {
+            return new(point.X * options.Scale + options.OffsetX, point.Y * options.Scale + options.OffsetY);
+        }
     }
 
     private static string Time(TimeOnly value) => value.ToString("HH:mm", CultureInfo.InvariantCulture);

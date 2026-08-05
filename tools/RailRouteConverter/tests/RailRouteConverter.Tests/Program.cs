@@ -9,8 +9,10 @@ var tests = new (string Name, Action Run)[]
     ("legacy metadata, topology and timetable", LegacyMap),
     ("legacy JSON metadata header", LegacyJsonMetadata),
     ("legacy track alphabet and signal overlay", LegacyTrackAlphabet),
+    ("legacy signal direction pairs and visible platform labels", LegacySignalDirectionsAndLabels),
     ("MessagePack-CSharp Lz4BlockArray", SavedMapLz4),
     ("SavedGame 2.3 modelObjectData", SavedGame23ModelData),
+    ("SavedGame platforms, signals and contract timetable", SavedGameOperationalSemantics),
     ("invalid saved map rejected", InvalidSavedMap),
     ("file size boundary", FileSizeBoundary),
     ("deterministic RailOS dev draft", DeterministicDev),
@@ -55,6 +57,9 @@ static void LegacyMap()
     Equal("11111111-2222-3333-4444-555555555555", result.Source.MapUuid);
     True(result.Topology.Nodes.Count >= 7, "Expected synthetic track nodes.");
     Equal(1, result.Topology.Services.Count);
+    Equal("1", result.Topology.Services[0].Stops[0].Platform);
+    Equal(new TimeOnly(8, 0), result.Topology.Services[0].Stops[0].Arrival);
+    Equal(new TimeOnly(8, 0, 30), result.Topology.Services[0].Stops[0].Departure);
     Equal(LicenseStatus.LocalUseOnly, result.Source.LicenseStatus);
     Equal(64, result.Source.Sha256.Length);
 }
@@ -160,8 +165,132 @@ static void DeterministicDev()
         True(validation.IsValid, string.Join("; ", validation.Errors));
         Equal(2, validation.InactiveElements);
         Equal(2, validation.NamedPlatforms);
+        Equal(2, validation.TextElements);
     });
 }
+
+static void LegacySignalDirectionsAndLabels() => WithTemporaryDirectory(directory =>
+{
+    var input = Path.Combine(directory, "level.txt");
+    File.WriteAllText(input,
+        "{\"GameVersion\":\"1.1.20\",\"Name\":\"Directed signals\",\"Uuid\":\"11111111-2222-3333-4444-555555555555\"}\n" +
+        "--\u0300--\u0301--_a1_--\n+++stations\na=方向站|x\n+++timetable\n");
+    var document = new MapInputReader().Read(input);
+    var signals = document.Topology.Nodes.Where(node => node.Kind == TrackNodeKind.Signal).OrderBy(node => node.Position.X).ToList();
+    Equal(2, signals.Count);
+    Equal(new GridVector(-1, 0), signals[0].SignalTravel);
+    Equal(new GridVector(1, 0), signals[1].SignalTravel);
+
+    var output = Path.Combine(directory, "directed.dev");
+    new RailOsDevExporter().Export(document, output);
+    var contents = File.ReadAllText(output);
+    True(contents.Contains($"\n69\n{signals[0].Position.X}\n0\n0\n0\n100\n", StringComparison.Ordinal),
+        "Westbound legacy signal was not exported with RailOS tag 69.");
+    True(contents.Contains($"\n68\n{signals[1].Position.X}\n0\n0\n0\n100\n", StringComparison.Ordinal),
+        "Eastbound legacy signal was not exported with RailOS tag 68.");
+    var validation = new RailOsDevValidator().Validate(output);
+    True(validation.IsValid, string.Join("; ", validation.Errors));
+    Equal(1, validation.TextElements);
+});
+
+static void SavedGameOperationalSemantics() => WithTemporaryDirectory(directory =>
+{
+    static Dictionary<string, object?> Ref(string value) => new() { ["NameReference"] = value };
+    static Dictionary<string, object?> Node(string name, Dictionary<string, object?> data) => new()
+    {
+        ["Name"] = name,
+        ["RailNetworkData"] = new object?[] { 0, data }
+    };
+
+    const string leftTrack = "Node:Track:0,0-2,0:0";
+    const string rightTrack = "Node:Track:2,0-4,0:0";
+    var payload = new Dictionary<string, object?>
+    {
+        ["gameVersion"] = "2.2.5",
+        ["savedNodeRepository"] = new Dictionary<string, object?>
+        {
+            ["nodes"] = new object?[]
+            {
+                Node(leftTrack, new() { ["bendingGridPoints"] = new object?[] { new object?[] { 0, 0 }, new object?[] { 2, 0 } } }),
+                Node(rightTrack, new() { ["bendingGridPoints"] = new object?[] { new object?[] { 2, 0 }, new object?[] { 4, 0 } } }),
+                Node("Node:Semaphore:2:0", new()
+                {
+                    ["gridPoint"] = new object?[] { 2, 0 },
+                    ["connections"] = new object?[] { Ref(rightTrack), Ref(leftTrack) },
+                    ["facing"] = new Dictionary<string, object?> { ["dir"] = new object?[] { 0, 1 } }
+                }),
+                Node("Node:Platform:3:0", new()
+                {
+                    ["gridPoint"] = new object?[] { 3, 0 },
+                    ["station"] = new Dictionary<string, object?> { ["name"] = "合成站" },
+                    ["stationNumber"] = 1
+                })
+            }
+        },
+        ["savedStationRepository"] = new Dictionary<string, object?>
+        {
+            ["savedStations"] = new object?[]
+            {
+                new Dictionary<string, object?>
+                {
+                    ["stationData"] = new Dictionary<string, object?>
+                    {
+                        ["name"] = "合成站",
+                        ["platformsData"] = new object?[]
+                        {
+                            new Dictionary<string, object?> { ["platformNum"] = 1, ["trackRef"] = Ref(rightTrack) }
+                        }
+                    }
+                }
+            }
+        },
+        ["savedContractController"] = new Dictionary<string, object?>
+        {
+            ["contracts"] = new object?[]
+            {
+                new Dictionary<string, object?>
+                {
+                    ["uuid"] = "contract-1", ["contractNumberAsString"] = "G1001", ["trainType"] = 1,
+                    ["maxSpeed"] = 200, ["maxCount"] = 1,
+                    ["legs"] = new object?[]
+                    {
+                        new Dictionary<string, object?>
+                        {
+                            ["serviceCode"] = "G1001",
+                            ["schedule"] = new object?[]
+                            {
+                                new Dictionary<string, object?>
+                                {
+                                    ["from"] = TimeSpan.FromHours(8).Ticks,
+                                    ["to"] = TimeSpan.FromHours(8).Add(TimeSpan.FromMinutes(2)).Ticks,
+                                    ["stationReference"] = new Dictionary<string, object?> { ["name"] = "合成站" },
+                                    ["track"] = new object?[] { 1, Ref(rightTrack) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    var options = MessagePackSerializerOptions.Standard.WithResolver(ContractlessStandardResolver.Instance)
+        .WithCompression(MessagePackCompression.Lz4BlockArray);
+    var input = Path.Combine(directory, "savedMap.bytes");
+    File.WriteAllBytes(input, MessagePackSerializer.Serialize(payload, options));
+    var document = new MapInputReader().Read(input);
+    var signal = document.Topology.Nodes.Single(node => node.Kind == TrackNodeKind.Signal);
+    Equal(new GridVector(1, 0), signal.SignalTravel);
+    var platform = document.Topology.Nodes.Single(node => node.Platform == "1");
+    Equal("合成站", platform.Name);
+    Equal(1, document.Topology.Services.Count);
+    var service = document.Topology.Services[0];
+    Equal("IC", service.TrainType);
+    Equal("1", service.Stops[0].Platform);
+    Equal(new TimeOnly(8, 0), service.Stops[0].Arrival);
+    Equal(new TimeOnly(8, 2), service.Stops[0].Departure);
+    True(document.Diagnostics.Any(diagnostic => diagnostic.Code == "RR_SAVEDMAP_CONTRACT_TIMETABLE_READ"),
+        "Saved contract timetable was not reported.");
+});
 
 static void RailOsTrackCatalogCoverage()
 {
@@ -378,7 +507,9 @@ static void DevValidatorPlatformCrossCheck()
         var bytes = File.ReadAllBytes(output);
         var expected = System.Text.Encoding.ASCII.GetBytes("Synthetic East 1");
         var replacement = System.Text.Encoding.ASCII.GetBytes("Synthetic West 1");
-        var offset = LastIndexOf(bytes, expected);
+        var inactiveMarker = System.Text.Encoding.ASCII.GetBytes("**Inactive elements**\0\n");
+        var inactiveOffset = IndexOf(bytes, inactiveMarker);
+        var offset = IndexOf(bytes, expected, inactiveOffset + inactiveMarker.Length);
         True(offset >= 0, "Synthetic inactive platform name was not found.");
         replacement.CopyTo(bytes, offset);
         File.WriteAllBytes(output, bytes);
@@ -426,6 +557,12 @@ static void TimetableDraft()
         var validation = new RailOsTimetableValidator().Validate(output);
         True(validation.IsValid, string.Join("; ", validation.Errors));
         True(File.ReadAllBytes(output)[^1] == 0, "Timetable must use NUL-delimited entries.");
+
+        var scaledOutput = Path.Combine(directory, "synthetic-scaled.ttb");
+        new RailOsTimetableExporter().Export(document, scaledOutput, profiles,
+            new() { Scale = 2, OffsetX = 1, OffsetY = 3 });
+        True(File.ReadAllText(scaledOutput).Contains(";Snt;11-3 13-3", StringComparison.Ordinal),
+            "Timetable start coordinates did not follow the DEV grid scale and offsets.");
     });
 }
 
@@ -667,6 +804,14 @@ static void WithTemporaryDirectory(Action<string> action)
 static int LastIndexOf(byte[] source, byte[] value)
 {
     for (var index = source.Length - value.Length; index >= 0; index--)
+        if (source.AsSpan(index, value.Length).SequenceEqual(value))
+            return index;
+    return -1;
+}
+
+static int IndexOf(byte[] source, byte[] value, int start = 0)
+{
+    for (var index = Math.Max(0, start); index <= source.Length - value.Length; index++)
         if (source.AsSpan(index, value.Length).SequenceEqual(value))
             return index;
     return -1;

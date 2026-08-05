@@ -96,6 +96,30 @@ internal static class LegacyTrackGlyphCatalog
     internal static bool HasSignalOverlay(string cell) =>
         cell.Skip(1).Any(character => character is >= '\u0300' and <= '\u0305');
 
+    internal static GridVector? SignalTravel(string cell, RailOsTrackDirection connections)
+    {
+        var glyph = cell[0];
+        if (glyph is '>' or ']' or ')') return new(1, 0);
+        if (glyph is '<' or '[' or '(') return new(-1, 0);
+
+        // The legacy combining alphabet stores the east/west signal direction:
+        // 0300/2/4 are west and 0301/3/5 are east (auto, shunting and
+        // manual respectively).  For diagonals east/west selects the branch
+        // with positive/negative X.  A vertical signal cannot be established
+        // from this east/west-only legacy marker without guessing.
+        var marker = cell.Skip(1).FirstOrDefault(character => character is >= '\u0300' and <= '\u0305');
+        if (marker == default) return null;
+        var eastSide = marker is '\u0301' or '\u0303' or '\u0305';
+        return connections switch
+        {
+            RailOsTrackDirection.Left | RailOsTrackDirection.Right => eastSide ? new(1, 0) : new(-1, 0),
+            RailOsTrackDirection.Up | RailOsTrackDirection.Down => null,
+            RailOsTrackDirection.UpLeft | RailOsTrackDirection.DownRight => eastSide ? new(1, 1) : new(-1, -1),
+            RailOsTrackDirection.UpRight | RailOsTrackDirection.DownLeft => eastSide ? new(1, -1) : new(-1, 1),
+            _ => null
+        };
+    }
+
     internal static bool HasTunnelPortalOverlay(string cell) =>
         cell.Skip(1).Any(character => character is >= '\u0310' and <= '\u035F');
 

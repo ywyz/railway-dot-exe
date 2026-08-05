@@ -153,6 +153,7 @@ internal sealed partial class LegacyLevelParser(ReaderLimits limits)
                     Name = isPlatformCell && platformCell.IsCentre ? platformCell.Name : null,
                     Platform = isPlatformCell && platformCell.IsCentre ? platformCell.Platform : null,
                     Direction = glyph switch { '>' => TravelDirection.Forward, '<' => TravelDirection.Reverse, _ => TravelDirection.Both },
+                    SignalTravel = hasSignal ? LegacyTrackGlyphCatalog.SignalTravel(cell, connections) : null,
                     Evidence = new("level.txt", $"$.grid[{y}][{x}]", cell, KnowledgeState.Approximate)
                 };
                 nodes.Add(node);
@@ -244,12 +245,18 @@ internal sealed partial class LegacyLevelParser(ReaderLimits limits)
             foreach (var token in tokens.Where(token => token.Count(c => c == '#') >= 3))
             {
                 var fields = token.Split('#');
-                TimeOnly? time = TimeOnly.TryParse(fields.ElementAtOrDefault(2), CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
+                TimeOnly? arrival = TimeOnly.TryParse(fields.ElementAtOrDefault(2), CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
                     ? parsed : null;
+                var dwellMinutes = double.TryParse(fields.ElementAtOrDefault(3), NumberStyles.AllowDecimalPoint,
+                    CultureInfo.InvariantCulture, out var dwell) ? dwell : 0;
+                var departure = arrival?.Add(TimeSpan.FromMinutes(dwellMinutes));
                 var stationId = fields[0];
                 var location = stations.TryGetValue(stationId, out var station) ? station.Name : stationId;
-                stops.Add(new(location, fields.ElementAtOrDefault(1), time, time, KnowledgeState.Approximate,
-                    new("level.txt", $"$.timetable[{i - start}]", token, KnowledgeState.Approximate)));
+                var platformField = fields.ElementAtOrDefault(1);
+                var platform = int.TryParse(platformField, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number) && number != 0
+                    ? number.ToString(CultureInfo.InvariantCulture) : null;
+                stops.Add(new(location, platform, arrival, departure, KnowledgeState.Known,
+                    new("level.txt", $"$.timetable[{i - start}]", token)));
             }
             result.Add(new()
             {
@@ -262,7 +269,8 @@ internal sealed partial class LegacyLevelParser(ReaderLimits limits)
         }
         if (result.Count > 0)
             diagnostics.Add(new(DiagnosticSeverity.Warning, "RR_LEGACY_TIMETABLE_APPROXIMATE",
-                $"Read {result.Count} legacy services as drafts; arrival/departure semantics require RailOS validation.", "$.timetable"));
+                $"Read {result.Count} legacy services with platform, arrival and dwell-derived departure times; " +
+                "terminus/reversal flags still require RailOS review.", "$.timetable"));
         return result;
     }
 

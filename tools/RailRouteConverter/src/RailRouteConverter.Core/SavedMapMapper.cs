@@ -11,6 +11,14 @@ internal sealed record SavedMapResult(
     RailTopology Topology,
     IReadOnlyList<Diagnostic> Diagnostics);
 
+internal sealed record SavedPlatformReference(string Station, string Platform, string TrackReference);
+internal sealed record PendingPlatform(GridPoint Position, string? Station, string? Platform, SourceEvidence Evidence);
+internal sealed record PendingSignal(
+    GridPoint Position,
+    GridVector? SourceTravel,
+    IReadOnlyList<string> Connections,
+    SourceEvidence Evidence);
+
 /// <summary>Registered mapper for Rail Route SavedGame contracts observed in 2.0.x-2.2.x.</summary>
 internal sealed class SavedMapMapper
 {
@@ -31,6 +39,10 @@ internal sealed class SavedMapMapper
 
         var nodes = new Dictionary<GridPoint, TrackNode>();
         var edges = new Dictionary<string, TrackEdge>(StringComparer.Ordinal);
+        var trackPaths = new Dictionary<string, IReadOnlyList<GridPoint>>(StringComparer.Ordinal);
+        var stationPlatforms = ReadStationPlatforms(payload);
+        var pendingPlatforms = new List<PendingPlatform>();
+        var pendingSignals = new List<PendingSignal>();
         var recognized = 0;
         var skipped = new Dictionary<string, int>(StringComparer.Ordinal);
         var skippedShapes = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -52,7 +64,7 @@ internal sealed class SavedMapMapper
                     bends = DynamicFields.Points(DynamicFields.Value(data, "endPointGridPoints"), CoordinateScale);
                 if (bends.Count >= 2)
                 {
-                    AddPolyline(bends, sourceName ?? $"saved-segment:{recognized}", evidence, nodes, edges, diagnostics);
+                    AddPolyline(bends, sourceName ?? $"saved-segment:{recognized}", evidence, nodes, edges, trackPaths, diagnostics);
                     if (type == "Maintenance Depot")
                         AddOrMerge(bends[0], TrackNodeKind.Depot, null, null, evidence, nodes);
                     recognized++;
@@ -77,7 +89,31 @@ internal sealed class SavedMapMapper
                     var station = DynamicFields.Reference(DynamicFields.Value(data, "station"))
                         ?? DynamicFields.Reference(DynamicFields.Value(data, "belongsTo"));
                     var platform = DynamicFields.ScalarString(DynamicFields.Value(data, "stationNumber"));
-                    AddOrMerge(point, kind, station, platform, evidence, nodes);
+                    if (kind == TrackNodeKind.Platform)
+                    {
+                        pendingPlatforms.Add(new(point, station, platform, evidence));
+                    }
+                    else if (kind == TrackNodeKind.Signal)
+                    {
+                        var connections = DynamicFields.Items(DynamicFields.Value(data, "connections"))
+                            .Select(DynamicFields.Reference).Where(reference => !string.IsNullOrWhiteSpace(reference))
+                            .Cast<string>().ToList();
+                        // GridDirection serializes [row, column], whereas map
+                        // points and our topology are [x, y].  GridDirection is
+                        // the governed train movement (Semaphore.ActingFrom is
+                        // its opposite), so swap the two components directly.
+                        var sourceDirection = DynamicFields.Items(DynamicFields.Value(
+                                DynamicFields.Value(data, "facing"), "dir"))
+                            .Select(DynamicFields.Number).ToList();
+                        var sourceTravel = sourceDirection.Count >= 2 && sourceDirection[0] is not null && sourceDirection[1] is not null
+                            ? new GridVector((int)Math.Round(sourceDirection[1]!.Value), (int)Math.Round(sourceDirection[0]!.Value))
+                            : null;
+                        pendingSignals.Add(new(point, sourceTravel, connections, evidence));
+                    }
+                    else
+                    {
+                        AddOrMerge(point, kind, station, platform, evidence, nodes);
+                    }
                     recognized++;
                     continue;
                 }
@@ -97,6 +133,10 @@ internal sealed class SavedMapMapper
             skipped[type] = skipped.GetValueOrDefault(type) + 1;
             skippedShapes.TryAdd(type, DynamicFields.Shape(data ?? sourceNode));
         }
+
+        AttachPlatforms(pendingPlatforms, stationPlatforms, trackPaths, nodes, diagnostics);
+        AttachSignals(pendingSignals, trackPaths, nodes, diagnostics);
+        var services = ReadContractServices(payload, stationPlatforms, diagnostics);
 
         diagnostics.Add(new(DiagnosticSeverity.Info, "RR_SAVEDMAP_REGISTERED_SCHEMA",
             $"Mapped registered SavedGame {version ?? "unknown"} schema: {recognized} source rail objects, {nodes.Count} grid elements and {edges.Count} links.",
@@ -118,7 +158,7 @@ internal sealed class SavedMapMapper
         }
 
         return new(null, null, null, version,
-            new() { Nodes = nodes.Values.ToList(), Edges = edges.Values.ToList() }, diagnostics);
+            new() { Nodes = nodes.Values.ToList(), Edges = edges.Values.ToList(), Services = services }, diagnostics);
     }
 
     private static RailTopology MapPortableKeyedSchema(object? payload, List<Diagnostic> diagnostics)
@@ -164,6 +204,7 @@ internal sealed class SavedMapMapper
         SourceEvidence evidence,
         Dictionary<GridPoint, TrackNode> nodes,
         Dictionary<string, TrackEdge> edges,
+        Dictionary<string, IReadOnlyList<GridPoint>> trackPaths,
         List<Diagnostic> diagnostics)
     {
         var path = new List<GridPoint>();
@@ -192,9 +233,206 @@ internal sealed class SavedMapMapper
                 Evidence = evidence with { SourceObjectId = sourceName }
             });
         }
+        if (path.Count > 0)
+            trackPaths[sourceName] = path;
         if (path.Count == 0)
             diagnostics.Add(new(DiagnosticSeverity.Warning, "RR_SEGMENT_OUT_OF_RANGE",
                 $"Skipped segment {sourceName} because its coordinates are outside the local map range.", evidence.SourcePath, sourceName));
+    }
+
+    private static IReadOnlyDictionary<string, SavedPlatformReference> ReadStationPlatforms(object? payload)
+    {
+        var result = new Dictionary<string, SavedPlatformReference>(StringComparer.OrdinalIgnoreCase);
+        var repository = DynamicFields.Value(payload, "savedStationRepository");
+        foreach (var savedStation in DynamicFields.Items(DynamicFields.Value(repository, "savedStations")))
+        {
+            var stationData = DynamicFields.Value(savedStation, "stationData");
+            var stationName = DynamicFields.String(stationData, "name") ?? DynamicFields.String(savedStation, "name");
+            if (string.IsNullOrWhiteSpace(stationName)) continue;
+            foreach (var platformData in DynamicFields.Items(DynamicFields.Value(stationData, "platformsData")))
+            {
+                var platform = DynamicFields.ScalarString(DynamicFields.Value(platformData, "platformNum"));
+                var trackReference = DynamicFields.Reference(DynamicFields.Value(platformData, "trackRef"));
+                if (string.IsNullOrWhiteSpace(platform) || string.IsNullOrWhiteSpace(trackReference)) continue;
+                result.TryAdd(PlatformKey(stationName, platform), new(stationName, platform, trackReference));
+            }
+        }
+        return result;
+    }
+
+    private static void AttachPlatforms(
+        IReadOnlyList<PendingPlatform> pending,
+        IReadOnlyDictionary<string, SavedPlatformReference> stationPlatforms,
+        IReadOnlyDictionary<string, IReadOnlyList<GridPoint>> trackPaths,
+        Dictionary<GridPoint, TrackNode> nodes,
+        List<Diagnostic> diagnostics)
+    {
+        var attachedByReference = 0;
+        var fallback = 0;
+        var occupied = new HashSet<GridPoint>();
+        foreach (var platform in pending.OrderBy(item => item.Station, StringComparer.Ordinal)
+                     .ThenBy(item => item.Platform, StringComparer.Ordinal).ThenBy(item => item.Position.Y).ThenBy(item => item.Position.X))
+        {
+            var target = platform.Position;
+            if (!string.IsNullOrWhiteSpace(platform.Station) && !string.IsNullOrWhiteSpace(platform.Platform) &&
+                stationPlatforms.TryGetValue(PlatformKey(platform.Station, platform.Platform), out var reference) &&
+                trackPaths.TryGetValue(reference.TrackReference, out var path) && path.Count > 0)
+            {
+                target = path.OrderBy(point => SquaredDistance(point, platform.Position))
+                    .ThenBy(point => occupied.Contains(point) ? 1 : 0)
+                    .ThenBy(point => point.Y).ThenBy(point => point.X).First();
+                attachedByReference++;
+            }
+            else
+            {
+                fallback++;
+            }
+            occupied.Add(target);
+            AddOrMerge(target, TrackNodeKind.Platform, platform.Station, platform.Platform, platform.Evidence, nodes);
+        }
+
+        if (attachedByReference > 0)
+            diagnostics.Add(new(DiagnosticSeverity.Info, "RR_SAVEDMAP_PLATFORM_TRACK_ORDER",
+                $"Attached {attachedByReference} platforms to the source station platformNum-to-trackRef mapping; physical source track order was preserved.",
+                "$.savedStationRepository.savedStations"));
+        if (fallback > 0)
+            diagnostics.Add(new(DiagnosticSeverity.Warning, "RR_SAVEDMAP_PLATFORM_TRACK_UNKNOWN",
+                $"{fallback} platforms had no resolvable station trackRef and remain at their accessory coordinates.",
+                "$.savedStationRepository.savedStations"));
+    }
+
+    private static void AttachSignals(
+        IReadOnlyList<PendingSignal> pending,
+        IReadOnlyDictionary<string, IReadOnlyList<GridPoint>> trackPaths,
+        Dictionary<GridPoint, TrackNode> nodes,
+        List<Diagnostic> diagnostics)
+    {
+        var directed = 0;
+        var unknown = 0;
+        foreach (var signal in pending)
+        {
+            var travel = signal.SourceTravel is { X: not 0 } or { Y: not 0 } ? signal.SourceTravel : null;
+            // Old/partial schemas can omit GridDirection.  Ordered connection
+            // traversal is only a fallback in that case; it is not used to
+            // override an explicit semaphore direction.
+            if (travel is null && signal.Connections.Count >= 2 && trackPaths.TryGetValue(signal.Connections[1], out var exitPath))
+                travel = ExitVector(signal.Position, exitPath);
+            if (travel is null) unknown++; else directed++;
+            AddOrMerge(signal.Position, TrackNodeKind.Signal, null, null, signal.Evidence, nodes, travel);
+        }
+        if (directed > 0)
+            diagnostics.Add(new(DiagnosticSeverity.Info, "RR_SAVEDMAP_SIGNAL_DIRECTIONS",
+                $"Recovered the governed movement direction for {directed} signals from source GridDirection data (with connection fallback for older schemas).",
+                "$.savedNodeRepository.nodes"));
+        if (unknown > 0)
+            diagnostics.Add(new(DiagnosticSeverity.Warning, "RR_SAVEDMAP_SIGNAL_DIRECTION_UNKNOWN",
+                $"{unknown} signals had no unambiguous two-connection exit direction and require manual direction review.",
+                "$.savedNodeRepository.nodes"));
+    }
+
+    private static GridVector? ExitVector(GridPoint signal, IReadOnlyList<GridPoint> path)
+    {
+        var indices = path.Select((point, index) => (point, index)).Where(item => item.point == signal).Select(item => item.index).ToList();
+        if (indices.Count == 0) return null;
+        foreach (var index in indices)
+        {
+            GridPoint? neighbour = index == 0 && path.Count > 1 ? path[1]
+                : index == path.Count - 1 && path.Count > 1 ? path[^2]
+                : null;
+            if (neighbour is not null)
+                return new(Math.Sign(neighbour.X - signal.X), Math.Sign(neighbour.Y - signal.Y));
+        }
+        return null;
+    }
+
+    private static List<TrainService> ReadContractServices(
+        object? payload,
+        IReadOnlyDictionary<string, SavedPlatformReference> stationPlatforms,
+        List<Diagnostic> diagnostics)
+    {
+        var result = new List<TrainService>();
+        var contracts = DynamicFields.Items(DynamicFields.Value(
+            DynamicFields.Value(payload, "savedContractController"), "contracts")).ToList();
+        var recurringContracts = 0;
+        for (var contractIndex = 0; contractIndex < contracts.Count; contractIndex++)
+        {
+            var contract = contracts[contractIndex];
+            var contractId = DynamicFields.String(contract, "contractNumberAsString")
+                ?? DynamicFields.String(contract, "ContractNumber")
+                ?? DynamicFields.String(contract, "uuid")
+                ?? $"RR-{contractIndex + 1}";
+            var contractUuid = DynamicFields.String(contract, "uuid") ?? contractId;
+            var trainType = TrainTypeName(DynamicFields.Number(DynamicFields.Value(contract, "trainType")));
+            var maximumSpeed = DynamicFields.Number(DynamicFields.Value(contract, "maxSpeed"));
+            var maxCount = DynamicFields.Number(DynamicFields.Value(contract, "maxCount"));
+            if (maxCount is > 1) recurringContracts++;
+            var legs = DynamicFields.Items(DynamicFields.Value(contract, "legs")).ToList();
+            for (var legIndex = 0; legIndex < legs.Count; legIndex++)
+            {
+                var leg = legs[legIndex];
+                var stops = new List<ScheduledStop>();
+                var schedule = DynamicFields.Items(DynamicFields.Value(leg, "schedule")).ToList();
+                for (var stopIndex = 0; stopIndex < schedule.Count; stopIndex++)
+                {
+                    var visit = schedule[stopIndex];
+                    var location = DynamicFields.Reference(DynamicFields.Value(visit, "stationReference"));
+                    if (string.IsNullOrWhiteSpace(location)) continue;
+                    var trackUnion = DynamicFields.Items(DynamicFields.Value(visit, "track")).ToList();
+                    var trackReference = trackUnion.Skip(1).Select(DynamicFields.Reference)
+                        .FirstOrDefault(reference => !string.IsNullOrWhiteSpace(reference));
+                    var platform = trackReference is null ? null : stationPlatforms.Values
+                        .FirstOrDefault(item => item.Station.Equals(location, StringComparison.OrdinalIgnoreCase) &&
+                                                item.TrackReference.Equals(trackReference, StringComparison.Ordinal))?.Platform;
+                    var arrival = TicksToTime(DynamicFields.Number(DynamicFields.Value(visit, "from")));
+                    var departure = TicksToTime(DynamicFields.Number(DynamicFields.Value(visit, "to")));
+                    stops.Add(new(location, platform, arrival, departure, KnowledgeState.Known,
+                        new("savedMap.bytes", $"$.savedContractController.contracts[{contractIndex}].legs[{legIndex}].schedule[{stopIndex}]",
+                            contractUuid)));
+                }
+                if (stops.Count == 0) continue;
+                var serviceCode = DynamicFields.String(leg, "serviceCode") ?? contractId;
+                var serviceId = legs.Count == 1 ? serviceCode : $"{serviceCode}-{legIndex + 1}";
+                if (result.Any(service => service.Id.Equals(serviceId, StringComparison.Ordinal)))
+                    serviceId = $"{serviceId}-{contractIndex + 1}";
+                result.Add(new()
+                {
+                    Id = serviceId,
+                    TrainType = trainType,
+                    MaximumSpeedKph = maximumSpeed,
+                    Stops = stops,
+                    Evidence = new("savedMap.bytes", $"$.savedContractController.contracts[{contractIndex}].legs[{legIndex}]", contractUuid)
+                });
+            }
+        }
+        if (result.Count > 0)
+            diagnostics.Add(new(DiagnosticSeverity.Info, "RR_SAVEDMAP_CONTRACT_TIMETABLE_READ",
+                $"Read {result.Count} timetable services from saved contract leg schedules, including source platform track references.",
+                "$.savedContractController.contracts"));
+        if (recurringContracts > 0)
+            diagnostics.Add(new(DiagnosticSeverity.Warning, "RR_SAVEDMAP_RECURRING_SERVICE_REVIEW",
+                $"{recurringContracts} contracts repeat more than once; one base service was emitted per leg and recurrence expansion remains manual.",
+                "$.savedContractController.contracts"));
+        return result;
+    }
+
+    private static string? TrainTypeName(double? value) => value is null ? null : (int)Math.Round(value.Value) switch
+    {
+        0 => "FREIGHT", 1 => "IC", 2 => "REG", 3 => "COMMUTER", 4 => "URBAN", _ => $"RAIL_ROUTE_{(int)Math.Round(value.Value)}"
+    };
+
+    private static TimeOnly? TicksToTime(double? value)
+    {
+        if (value is null || value < 0 || value > long.MaxValue) return null;
+        var ticks = (long)Math.Round(value.Value) % TimeSpan.TicksPerDay;
+        return TimeOnly.FromTimeSpan(TimeSpan.FromTicks(ticks));
+    }
+
+    private static string PlatformKey(string station, string platform) => $"{station}\0{platform}";
+    private static long SquaredDistance(GridPoint left, GridPoint right)
+    {
+        var dx = (long)left.X - right.X;
+        var dy = (long)left.Y - right.Y;
+        return dx * dx + dy * dy;
     }
 
     private static IEnumerable<GridPoint> Rasterize(GridPoint start, GridPoint end)
@@ -218,13 +456,14 @@ internal sealed class SavedMapMapper
 
     private static void AddOrMerge(
         GridPoint point, TrackNodeKind kind, string? name, string? platform, SourceEvidence evidence,
-        Dictionary<GridPoint, TrackNode> nodes)
+        Dictionary<GridPoint, TrackNode> nodes, GridVector? signalTravel = null)
     {
         if (!nodes.TryGetValue(point, out var existing))
         {
             nodes.Add(point, new()
             {
-                Id = NodeId(point), Position = point, Kind = kind, Name = name, Platform = platform, Evidence = evidence
+                Id = NodeId(point), Position = point, Kind = kind, Name = name, Platform = platform,
+                SignalTravel = signalTravel, Evidence = evidence
             });
             return;
         }
@@ -237,10 +476,11 @@ internal sealed class SavedMapMapper
                 Kind = Priority(kind) > Priority(existing.Kind) ? kind : existing.Kind,
                 Name = name ?? existing.Name,
                 Platform = platform ?? existing.Platform,
+                SignalTravel = signalTravel ?? existing.SignalTravel,
                 Evidence = mergedEvidence
             };
-        else if (mergedEvidence.State == KnowledgeState.Approximate)
-            nodes[point] = existing with { Evidence = mergedEvidence };
+        else if (mergedEvidence.State == KnowledgeState.Approximate || signalTravel is not null)
+            nodes[point] = existing with { Evidence = mergedEvidence, SignalTravel = signalTravel ?? existing.SignalTravel };
     }
 
     private static int Priority(TrackNodeKind kind) => kind switch
