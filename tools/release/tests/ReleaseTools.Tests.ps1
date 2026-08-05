@@ -141,6 +141,18 @@ try {
     Assert-Equal 2 $imports.Count 'tdump imports were not deduplicated'
     Assert-Contains $imports '^rtl290\.bpl$' 'tdump parser missed rtl290.bpl'
 
+    $redistFixture = Join-Path $testRoot 'redist-index'
+    New-Item -ItemType Directory -Path (Join-Path $redistFixture 'nested') -Force | Out-Null
+    Set-Content -LiteralPath (Join-Path $redistFixture 'vcl290.bpl') -Value 'same runtime'
+    Set-Content -LiteralPath (Join-Path $redistFixture 'nested\vcl290.bpl') -Value 'same runtime'
+    $redistIndex = New-RedistFileIndex $redistFixture
+    $indexedRuntime = Find-UniqueRedistFile -RedistDirectory $redistFixture -Name 'VCL290.BPL' -Index $redistIndex
+    Assert-Equal (Join-Path $redistFixture 'vcl290.bpl') $indexedRuntime.FullName `
+        'indexed Redist lookup did not select the deterministic shortest path'
+    Set-Content -LiteralPath (Join-Path $redistFixture 'late290.bpl') -Value 'late runtime'
+    $lateRuntime = Find-UniqueRedistFile -RedistDirectory $redistFixture -Name 'late290.bpl' -Index $redistIndex
+    Assert-Equal $null $lateRuntime 'indexed Redist lookup unexpectedly rescanned the directory'
+
     $package = Join-Path $testRoot 'package'
     New-Item -ItemType Directory -Path (Join-Path $package 'Locales') -Force | Out-Null
     New-Item -ItemType Directory -Path (Join-Path $package 'Docs') -Force | Out-Null
